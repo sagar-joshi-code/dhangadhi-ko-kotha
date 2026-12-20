@@ -1,0 +1,636 @@
+const express = require('express');
+const cors = require('cors');
+const bcrypt = require('bcryptjs');
+const jwt = require('jsonwebtoken');
+const helmet = require('helmet');
+const { rateLimit } = require('express-rate-limit');
+const cloudinary = require('cloudinary').v2;
+const multer = require('multer');
+require('dotenv').config();
+
+const db = require('./database');
+
+const app = express();
+const PORT = process.env.PORT || 5000;
+
+if (!process.env.JWT_SECRET) {
+  console.error('FATAL: JWT_SECRET environment variable is missing.');
+  process.exit(1);
+}
+const JWT_SECRET = process.env.JWT_SECRET;
+const CLIENT_URL = process.env.CLIENT_URL || process.env.FRONTEND_URL || 'http://localhost:3000';
+
+if (process.env.CLOUDINARY_URL) {
+  cloudinary.config();
+} else if (process.env.CLOUDINARY_CLOUD_NAME && process.env.CLOUDINARY_API_KEY && process.env.CLOUDINARY_API_SECRET) {
+  cloudinary.config({
+    cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
+    api_key: process.env.CLOUDINARY_API_KEY,
+    api_secret: process.env.CLOUDINARY_API_SECRET
+  });
+}
+
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 5 * 1024 * 1024 }, // 5 MB
+  fileFilter: (req, file, cb) => {
+    const allowedMimeTypes = ['image/jpeg', 'image/png', 'image/webp'];
+    if (allowedMimeTypes.includes(file.mimetype)) {
+      cb(null, true);
+    } else {
+      cb(new Error('Only JPEG, PNG, and WebP images under 5MB are allowed'));
+    }
+  }
+});
+
+app.use(helmet());
+app.use(cors({ origin: CLIENT_URL, credentials: true }));
+app.use(express.json());
+
+// Rate limiters for auth and inquiries routes
+const authLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: 20, // limit each IP to 20 requests per windowMs
+  message: { error: 'Too many authentication attempts, please try again later.' },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
+const inquiriesLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 30,
+  message: { error: 'Too many inquiries, please try again later.' },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
+app.use('/api/auth/login', authLimiter);
+app.use('/api/auth/register', authLimiter);
+app.use('/api/inquiries', inquiriesLimiter);
+
+// Validation regex helpers
+const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const nepaliPhoneRegex = /^9[78]\d{8}$/;
+
+// Middleware to authenticate JWT
+function authenticateToken(req, res, next) {
+  const authHeader = req.headers['authorization'];
+  const token = authHeader && authHeader.split(' ')[1];
+  if (!token) return res.status(401).json({ error: 'Access token required' });
+
+  jwt.verify(token, JWT_SECRET, (err, user) => {
+    if (err) return res.status(403).json({ error: 'Invalid or expired token' });
+    req.user = user;
+    next();
+  });
+}
+
+// Auth: Register
+app.post('/api/auth/register', async (req, res) => {
+  try {
+    const { name, email, password, role, phone } = req.body;
+    if (!name || !email || !password || !role) {
+      return res.status(400).json({ error: 'All required fields must be filled' });
+    }
+
+    const cleanName = String(name).trim();
+    const cleanEmail = String(email).trim().toLowerCase();
+
+    if (!emailRegex.test(cleanEmail)) {
+      return res.status(400).json({ error: 'Invalid email format' });
+    }
+
+    if (typeof password !== 'string' || password.length < 8) {
+      return res.status(400).json({ error: 'Password must be at least 8 characters long' });
+    }
+
+    if (!['gharbeti', 'bhada_basne'].includes(role)) {
+      return res.status(400).json({ error: 'Invalid role' });
+    }
+
+    const cleanPhone = phone ? String(phone).trim() : '';
+    if (cleanPhone && !nepaliPhoneRegex.test(cleanPhone)) {
+      return res.status(400).json({ error: 'Invalid Nepali phone number (must be 10 digits starting with 97 or 98)' });
+    }
+
+    const hashedPassword = await bcrypt.hash(password, 10);
+    db.run(
+      `INSERT INTO users (name, email, password, role, phone) VALUES (?, ?, ?, ?, ?)`,
+      [cleanName, cleanEmail, hashedPassword, role, cleanPhone],
+      function(err) {
+        if (err) {
+          if (err.message.includes('UNIQUE constraint failed')) {
+            return res.status(400).json({ error: 'Email already registered' });
+          }
+          return res.status(500).json({ error: err.message });
+        }
+        const userId = this.lastID;
+        const token = jwt.sign({ id: userId, email: cleanEmail, role, name: cleanName }, JWT_SECRET, { expiresIn: '7d' });
+        res.status(201).json({
+          token,
+          user: { id: userId, name: cleanName, email: cleanEmail, role, phone: cleanPhone }
+        });
+      }
+    );
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Auth: Login
+app.post('/api/auth/login', (req, res) => {
+  const { email, password } = req.body;
+  if (!email || !password) {
+    return res.status(400).json({ error: 'Email and password required' });
+  }
+
+  const cleanEmail = String(email).trim().toLowerCase();
+  if (!emailRegex.test(cleanEmail)) {
+    return res.status(400).json({ error: 'Invalid email format' });
+  }
+
+  db.get(`SELECT * FROM users WHERE email = ?`, [cleanEmail], async (err, user) => {
+    if (err) return res.status(500).json({ error: err.message });
+    if (!user) return res.status(400).json({ error: 'Invalid email or password' });
+
+    const validPassword = await bcrypt.compare(password, user.password);
+    if (!validPassword) return res.status(400).json({ error: 'Invalid email or password' });
+
+    const token = jwt.sign({ id: user.id, email: user.email, role: user.role, name: user.name }, JWT_SECRET, { expiresIn: '7d' });
+    res.json({
+      token,
+      user: { id: user.id, name: user.name, email: user.email, role: user.role, phone: user.phone }
+    });
+  });
+});
+
+// Get Current User Profile
+app.get('/api/auth/me', authenticateToken, (req, res) => {
+  db.get(`SELECT id, name, email, role, phone FROM users WHERE id = ?`, [req.user.id], (err, user) => {
+    if (err) return res.status(500).json({ error: err.message });
+    if (!user) return res.status(404).json({ error: 'User not found' });
+    res.json(user);
+  });
+});
+
+// Get all rooms (with filters: minRent, maxRent, tole_area, room_type, status)
+app.get('/api/rooms', (req, res) => {
+  let query = `SELECT r.*, u.name as gharbeti_name, u.phone as gharbeti_phone FROM rooms r JOIN users u ON r.gharbeti_id = u.id WHERE 1=1`;
+  let params = [];
+
+  const { minRent, maxRent, tole_area, room_type, status, gharbeti_id } = req.query;
+
+  if (minRent) {
+    query += ` AND r.rent >= ?`;
+    params.push(Number(minRent));
+  }
+  if (maxRent) {
+    query += ` AND r.rent <= ?`;
+    params.push(Number(maxRent));
+  }
+  if (tole_area) {
+    query += ` AND r.tole_area LIKE ?`;
+    params.push(`%${String(tole_area).trim()}%`);
+  }
+  if (room_type) {
+    query += ` AND r.room_type = ?`;
+    params.push(String(room_type).trim());
+  }
+  if (status) {
+    query += ` AND r.status = ?`;
+    params.push(String(status).trim());
+  }
+  if (gharbeti_id) {
+    query += ` AND r.gharbeti_id = ?`;
+    params.push(Number(gharbeti_id));
+  } else {
+    query += ` AND (r.status != 'Available' OR r.last_confirmed_at >= datetime('now', '-21 days'))`;
+  }
+
+  query += ` ORDER BY r.created_at DESC`;
+
+  db.all(query, params, (err, rows) => {
+    if (err) return res.status(500).json({ error: err.message });
+    const rooms = rows.map(row => ({
+      ...row,
+      amenities: row.amenities ? row.amenities.split(',').map(s => s.trim()) : [],
+      photos: row.photos ? JSON.parse(row.photos) : []
+    }));
+    res.json(rooms);
+  });
+});
+
+// Get single room by ID
+app.get('/api/rooms/:id', (req, res) => {
+  const roomId = Number(req.params.id);
+  if (isNaN(roomId)) return res.status(400).json({ error: 'Invalid room ID' });
+
+  db.get(
+    `SELECT r.*, u.name as gharbeti_name, u.phone as gharbeti_phone, u.email as gharbeti_email 
+     FROM rooms r JOIN users u ON r.gharbeti_id = u.id WHERE r.id = ?`,
+    [roomId],
+    (err, row) => {
+      if (err) return res.status(500).json({ error: err.message });
+      if (!row) return res.status(404).json({ error: 'Room not found' });
+      
+      const room = {
+        ...row,
+        amenities: row.amenities ? row.amenities.split(',').map(s => s.trim()) : [],
+        photos: row.photos ? JSON.parse(row.photos) : []
+      };
+      res.json(room);
+    }
+  );
+});
+
+// Create room (Gharbeti only)
+app.post('/api/rooms', authenticateToken, (req, res) => {
+  if (req.user.role !== 'gharbeti') {
+    return res.status(403).json({ error: 'Only Gharbeti can add rooms' });
+  }
+
+  const { title, description, rent, tole_area, room_type, amenities, photos, status, tenant_preference, water_type, electricity_rate } = req.body;
+  if (!title || rent === undefined || !tole_area) {
+    return res.status(400).json({ error: 'Title, rent and tole/area are required' });
+  }
+
+  const numRent = Number(rent);
+  if (isNaN(numRent) || numRent <= 0) {
+    return res.status(400).json({ error: 'NPR rent must be a number greater than 0' });
+  }
+
+  const cleanTitle = String(title).trim();
+  const cleanDescription = description ? String(description).trim() : '';
+  const cleanTole = String(tole_area).trim();
+  const cleanRoomType = room_type ? String(room_type).trim() : 'Single Room';
+  const cleanStatus = status && ['Available', 'Rented'].includes(status) ? status : 'Available';
+
+  const cleanTenantPref = tenant_preference && ['Any', 'Student/Bachelor', 'Family'].includes(tenant_preference) ? tenant_preference : 'Any';
+  const cleanWaterType = water_type && ['24hr Boring', 'Drinking + Boring', 'Scheduled'].includes(water_type) ? water_type : '24hr Boring';
+  const numElectricity = electricity_rate !== undefined ? Number(electricity_rate) : 13.0;
+
+  const amenitiesStr = Array.isArray(amenities) ? amenities.map(s => String(s).trim()).filter(Boolean).join(', ') : (amenities ? String(amenities).trim() : '');
+  const photosArray = Array.isArray(photos) ? photos.map(p => String(p).trim()) : ['https://images.unsplash.com/photo-1522708323590-d24dbb6b0267?auto=format&fit=crop&w=800&q=80'];
+  const photosJson = JSON.stringify(photosArray);
+
+  db.run(
+    `INSERT INTO rooms (gharbeti_id, owner_id, title, description, rent, tole_area, room_type, amenities, photos, status, tenant_preference, water_type, electricity_rate, last_confirmed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
+    [req.user.id, req.user.id, cleanTitle, cleanDescription, numRent, cleanTole, cleanRoomType, amenitiesStr, photosJson, cleanStatus, cleanTenantPref, cleanWaterType, numElectricity],
+    function(err) {
+      if (err) return res.status(500).json({ error: err.message });
+      res.status(201).json({ id: this.lastID, message: 'Room created successfully' });
+    }
+  );
+});
+
+// Update room (Owner Gharbeti only)
+app.put('/api/rooms/:id', authenticateToken, (req, res) => {
+  if (req.user.role !== 'gharbeti') {
+    return res.status(403).json({ error: 'Only Gharbeti can update rooms' });
+  }
+
+  const roomId = Number(req.params.id);
+  if (isNaN(roomId)) return res.status(400).json({ error: 'Invalid room ID' });
+
+  db.get(`SELECT * FROM rooms WHERE id = ?`, [roomId], (err, room) => {
+    if (err) return res.status(500).json({ error: err.message });
+    if (!room) return res.status(404).json({ error: 'Room not found' });
+    
+    const ownerId = room.owner_id !== undefined ? room.owner_id : room.gharbeti_id;
+    if (ownerId !== req.user.id) {
+      return res.status(403).json({ error: 'Unauthorized: owner_id mismatch' });
+    }
+
+    const { title, description, rent, tole_area, room_type, amenities, photos, status, tenant_preference, water_type, electricity_rate } = req.body;
+    
+    let newRent = room.rent;
+    if (rent !== undefined) {
+      const numRent = Number(rent);
+      if (isNaN(numRent) || numRent <= 0) {
+        return res.status(400).json({ error: 'NPR rent must be a number greater than 0' });
+      }
+      newRent = numRent;
+    }
+
+    const cleanTitle = title !== undefined ? String(title).trim() : room.title;
+    const cleanDescription = description !== undefined ? String(description).trim() : room.description;
+    const cleanTole = tole_area !== undefined ? String(tole_area).trim() : room.tole_area;
+    const cleanRoomType = room_type !== undefined ? String(room_type).trim() : room.room_type;
+    const cleanStatus = status !== undefined && ['Available', 'Rented'].includes(status) ? status : room.status;
+
+    const cleanTenantPref = tenant_preference !== undefined && ['Any', 'Student/Bachelor', 'Family'].includes(tenant_preference) ? tenant_preference : room.tenant_preference;
+    const cleanWaterType = water_type !== undefined && ['24hr Boring', 'Drinking + Boring', 'Scheduled'].includes(water_type) ? water_type : room.water_type;
+    const numElectricity = electricity_rate !== undefined ? Number(electricity_rate) : room.electricity_rate;
+
+    const amenitiesStr = Array.isArray(amenities) 
+      ? amenities.map(s => String(s).trim()).filter(Boolean).join(', ') 
+      : (amenities !== undefined ? String(amenities).trim() : room.amenities);
+      
+    const photosJson = photos !== undefined ? JSON.stringify(Array.isArray(photos) ? photos.map(p => String(p).trim()) : [photos]) : room.photos;
+
+    db.run(
+      `UPDATE rooms SET title = ?, description = ?, rent = ?, tole_area = ?, room_type = ?, amenities = ?, photos = ?, status = ?, tenant_preference = ?, water_type = ?, electricity_rate = ? WHERE id = ?`,
+      [
+        cleanTitle,
+        cleanDescription,
+        newRent,
+        cleanTole,
+        cleanRoomType,
+        amenitiesStr,
+        photosJson,
+        cleanStatus,
+        cleanTenantPref,
+        cleanWaterType,
+        numElectricity,
+        roomId
+      ],
+      (err) => {
+        if (err) return res.status(500).json({ error: err.message });
+        res.json({ message: 'Room updated successfully' });
+      }
+    );
+  });
+});
+
+// Delete room (Owner Gharbeti or Admin)
+app.delete('/api/rooms/:id', authenticateToken, (req, res) => {
+  if (req.user.role !== 'gharbeti' && req.user.role !== 'admin') {
+    return res.status(403).json({ error: 'Only Gharbeti or Admin can delete rooms' });
+  }
+
+  const roomId = Number(req.params.id);
+  if (isNaN(roomId)) return res.status(400).json({ error: 'Invalid room ID' });
+
+  db.get(`SELECT * FROM rooms WHERE id = ?`, [roomId], (err, room) => {
+    if (err) return res.status(500).json({ error: err.message });
+    if (!room) return res.status(404).json({ error: 'Room not found' });
+    
+    const ownerId = room.owner_id !== undefined ? room.owner_id : room.gharbeti_id;
+    if (req.user.role !== 'admin' && ownerId !== req.user.id) {
+      return res.status(403).json({ error: 'Unauthorized: Can only delete your own rooms' });
+    }
+
+    db.run(`DELETE FROM inquiries WHERE room_id = ?`, [roomId], (err) => {
+      if (err) return res.status(500).json({ error: err.message });
+      db.run(`DELETE FROM rooms WHERE id = ?`, [roomId], (err) => {
+        if (err) return res.status(500).json({ error: err.message });
+        res.json({ message: 'Room deleted successfully' });
+      });
+    });
+  });
+});
+
+// Refresh room freshness (Gharbeti only)
+app.post('/api/rooms/:id/refresh', authenticateToken, (req, res) => {
+  if (req.user.role !== 'gharbeti') {
+    return res.status(403).json({ error: 'Only Gharbeti can refresh rooms' });
+  }
+
+  const roomId = Number(req.params.id);
+  if (isNaN(roomId)) return res.status(400).json({ error: 'Invalid room ID' });
+
+  db.get(`SELECT * FROM rooms WHERE id = ?`, [roomId], (err, room) => {
+    if (err) return res.status(500).json({ error: err.message });
+    if (!room) return res.status(404).json({ error: 'Room not found' });
+
+    const ownerId = room.owner_id !== undefined ? room.owner_id : room.gharbeti_id;
+    if (ownerId !== req.user.id) {
+      return res.status(403).json({ error: 'Unauthorized: owner_id mismatch' });
+    }
+
+    db.run(
+      `UPDATE rooms SET last_confirmed_at = CURRENT_TIMESTAMP, status = 'Available' WHERE id = ?`,
+      [roomId],
+      (err) => {
+        if (err) return res.status(500).json({ error: err.message });
+        res.json({ message: 'Room refreshed successfully' });
+      }
+    );
+  });
+});
+
+app.put('/api/rooms/:id/refresh', authenticateToken, (req, res) => {
+  if (req.user.role !== 'gharbeti') {
+    return res.status(403).json({ error: 'Only Gharbeti can refresh rooms' });
+  }
+
+  const roomId = Number(req.params.id);
+  if (isNaN(roomId)) return res.status(400).json({ error: 'Invalid room ID' });
+
+  db.get(`SELECT * FROM rooms WHERE id = ?`, [roomId], (err, room) => {
+    if (err) return res.status(500).json({ error: err.message });
+    if (!room) return res.status(404).json({ error: 'Room not found' });
+
+    const ownerId = room.owner_id !== undefined ? room.owner_id : room.gharbeti_id;
+    if (ownerId !== req.user.id) {
+      return res.status(403).json({ error: 'Unauthorized: owner_id mismatch' });
+    }
+
+    db.run(
+      `UPDATE rooms SET last_confirmed_at = CURRENT_TIMESTAMP, status = 'Available' WHERE id = ?`,
+      [roomId],
+      (err) => {
+        if (err) return res.status(500).json({ error: err.message });
+        res.json({ message: 'Room refreshed successfully' });
+      }
+    );
+  });
+});
+
+// Admin: Get all rooms for moderation
+app.get('/api/admin/rooms', authenticateToken, (req, res) => {
+  if (req.user.role !== 'admin') {
+    return res.status(403).json({ error: 'Admin access required' });
+  }
+
+  db.all(
+    `SELECT r.*, u.name as gharbeti_name, u.phone as gharbeti_phone FROM rooms r JOIN users u ON r.gharbeti_id = u.id ORDER BY r.created_at DESC`,
+    [],
+    (err, rows) => {
+      if (err) return res.status(500).json({ error: err.message });
+      const rooms = rows.map(row => ({
+        ...row,
+        amenities: row.amenities ? row.amenities.split(',').map(s => s.trim()) : [],
+        photos: row.photos ? JSON.parse(row.photos) : []
+      }));
+      res.json(rooms);
+    }
+  );
+});
+
+// Toggle room status (Owner Gharbeti only)
+app.patch('/api/rooms/:id/status', authenticateToken, (req, res) => {
+  if (req.user.role !== 'gharbeti') {
+    return res.status(403).json({ error: 'Only Gharbeti can update room status' });
+  }
+
+  const roomId = Number(req.params.id);
+  if (isNaN(roomId)) return res.status(400).json({ error: 'Invalid room ID' });
+
+  db.get(`SELECT * FROM rooms WHERE id = ?`, [roomId], (err, room) => {
+    if (err) return res.status(500).json({ error: err.message });
+    if (!room) return res.status(404).json({ error: 'Room not found' });
+    
+    const ownerId = room.owner_id !== undefined ? room.owner_id : room.gharbeti_id;
+    if (ownerId !== req.user.id) {
+      return res.status(403).json({ error: 'Unauthorized: owner_id mismatch' });
+    }
+
+    const { status } = req.body;
+    const newStatus = status !== undefined && ['Available', 'Rented'].includes(status)
+      ? status
+      : (room.status === 'Available' ? 'Rented' : 'Available');
+
+    db.run(
+      `UPDATE rooms SET status = ? WHERE id = ?`,
+      [newStatus, roomId],
+      (err) => {
+        if (err) return res.status(500).json({ error: err.message });
+        res.json({ message: 'Room status updated successfully', status: newStatus });
+      }
+    );
+  });
+});
+
+app.put('/api/rooms/:id/status', authenticateToken, (req, res) => {
+  if (req.user.role !== 'gharbeti') {
+    return res.status(403).json({ error: 'Only Gharbeti can update room status' });
+  }
+
+  const roomId = Number(req.params.id);
+  if (isNaN(roomId)) return res.status(400).json({ error: 'Invalid room ID' });
+
+  db.get(`SELECT * FROM rooms WHERE id = ?`, [roomId], (err, room) => {
+    if (err) return res.status(500).json({ error: err.message });
+    if (!room) return res.status(404).json({ error: 'Room not found' });
+    
+    const ownerId = room.owner_id !== undefined ? room.owner_id : room.gharbeti_id;
+    if (ownerId !== req.user.id) {
+      return res.status(403).json({ error: 'Unauthorized: owner_id mismatch' });
+    }
+
+    const { status } = req.body;
+    const newStatus = status !== undefined && ['Available', 'Rented'].includes(status)
+      ? status
+      : (room.status === 'Available' ? 'Rented' : 'Available');
+
+    db.run(
+      `UPDATE rooms SET status = ? WHERE id = ?`,
+      [newStatus, roomId],
+      (err) => {
+        if (err) return res.status(500).json({ error: err.message });
+        res.json({ message: 'Room status updated successfully', status: newStatus });
+      }
+    );
+  });
+});
+
+// Get inquiries (for logged-in Gharbeti or Bhada Basne)
+app.get('/api/inquiries', authenticateToken, (req, res) => {
+  let query = `
+    SELECT i.*, r.title as room_title, r.tole_area, r.rent, 
+           sender.name as sender_name, sender.phone as sender_phone, sender.email as sender_email,
+           recipient.name as recipient_name 
+    FROM inquiries i
+    JOIN rooms r ON i.room_id = r.id
+    JOIN users sender ON i.sender_id = sender.id
+    JOIN users recipient ON i.recipient_id = recipient.id
+    WHERE 
+  `;
+  let params = [];
+
+  if (req.user.role === 'gharbeti') {
+    query += `i.recipient_id = ?`;
+    params.push(req.user.id);
+  } else {
+    query += `i.sender_id = ?`;
+    params.push(req.user.id);
+  }
+
+  query += ` ORDER BY i.created_at DESC`;
+
+  db.all(query, params, (err, rows) => {
+    if (err) return res.status(500).json({ error: err.message });
+    res.json(rows);
+  });
+});
+
+// Send an inquiry message
+app.post('/api/inquiries', authenticateToken, (req, res) => {
+  const { roomId, message, phone } = req.body;
+  if (!roomId || !message) {
+    return res.status(400).json({ error: 'Room ID and message are required' });
+  }
+
+  const cleanRoomId = Number(roomId);
+  if (isNaN(cleanRoomId)) return res.status(400).json({ error: 'Invalid room ID' });
+
+  const cleanMessage = String(message).trim();
+  const cleanPhone = phone ? String(phone).trim() : (req.user.phone || '');
+  if (cleanPhone && !nepaliPhoneRegex.test(cleanPhone)) {
+    return res.status(400).json({ error: 'Invalid Nepali phone number (must be 10 digits starting with 97 or 98)' });
+  }
+
+  db.get(`SELECT * FROM rooms WHERE id = ?`, [cleanRoomId], (err, room) => {
+    if (err) return res.status(500).json({ error: err.message });
+    if (!room) return res.status(404).json({ error: 'Room not found' });
+
+    db.run(
+      `INSERT INTO inquiries (room_id, sender_id, recipient_id, message, phone) VALUES (?, ?, ?, ?, ?)`,
+      [cleanRoomId, req.user.id, room.gharbeti_id, cleanMessage, cleanPhone],
+      function(err) {
+        if (err) return res.status(500).json({ error: err.message });
+        res.status(201).json({ id: this.lastID, message: 'Inquiry sent successfully' });
+      }
+    );
+  });
+});
+
+// Upload image to Cloudinary
+app.post('/api/upload', authenticateToken, upload.single('photo'), async (req, res) => {
+  try {
+    if (!req.file) {
+      return res.status(400).json({ error: 'No image file uploaded' });
+    }
+
+    if (!cloudinary.config().cloud_name && !process.env.CLOUDINARY_URL) {
+      return res.status(500).json({ error: 'Cloudinary is not configured on server' });
+    }
+
+    const uploadStream = () => {
+      return new Promise((resolve, reject) => {
+        const stream = cloudinary.uploader.upload_stream(
+          { folder: 'dhangadhi_kotha', resource_type: 'image' },
+          (error, result) => {
+            if (error) reject(error);
+            else resolve(result);
+          }
+        );
+        stream.end(req.file.buffer);
+      });
+    };
+
+    const result = await uploadStream();
+    res.json({ url: result.secure_url });
+  } catch (err) {
+    console.error('Upload error:', err);
+    res.status(500).json({ error: err.message || 'Image upload failed' });
+  }
+});
+
+// Fallback for undefined API routes returning JSON
+app.use((req, res) => {
+  if (req.path.startsWith('/api/')) {
+    return res.status(404).json({ error: 'API endpoint not found' });
+  }
+  res.status(404).json({ error: 'Not found' });
+});
+
+// Global error handling middleware ensuring JSON response
+app.use((err, req, res, next) => {
+  res.status(500).json({ error: err.message || 'Internal Server Error' });
+});
+
+app.listen(PORT, () => {
+  console.log(`Dhangadhi Ko Kotha backend running on port ${PORT}`);
+});
