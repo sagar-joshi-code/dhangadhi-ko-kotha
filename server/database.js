@@ -93,6 +93,8 @@ async function initDb() {
       tenant_preference TEXT DEFAULT 'Any',
       water_type TEXT DEFAULT '24hr Boring',
       electricity_rate REAL DEFAULT 13.0,
+      latitude REAL,
+      longitude REAL,
       last_confirmed_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       FOREIGN KEY(gharbeti_id) REFERENCES users(id),
@@ -103,6 +105,8 @@ async function initDb() {
     try { await client.execute(`ALTER TABLE rooms ADD COLUMN tenant_preference TEXT DEFAULT 'Any'`); } catch (e) {}
     try { await client.execute(`ALTER TABLE rooms ADD COLUMN water_type TEXT DEFAULT '24hr Boring'`); } catch (e) {}
     try { await client.execute(`ALTER TABLE rooms ADD COLUMN electricity_rate REAL DEFAULT 13.0`); } catch (e) {}
+    try { await client.execute(`ALTER TABLE rooms ADD COLUMN latitude REAL`); } catch (e) {}
+    try { await client.execute(`ALTER TABLE rooms ADD COLUMN longitude REAL`); } catch (e) {}
     try { await client.execute(`ALTER TABLE rooms ADD COLUMN last_confirmed_at DATETIME DEFAULT CURRENT_TIMESTAMP`); } catch (e) {}
 
     await client.execute(`CREATE TABLE IF NOT EXISTS inquiries (
@@ -131,18 +135,18 @@ async function initDb() {
       const gharbetiId = Number(u1.lastInsertRowid);
 
       await client.execute({
-        sql: `INSERT INTO rooms (gharbeti_id, owner_id, title, description, rent, tole_area, room_type, amenities, photos, status, tenant_preference, water_type, electricity_rate, last_confirmed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
-        args: [gharbetiId, gharbetiId, 'Spacious 1RK Flat near Campus Road', 'Peaceful environment, 24/7 water supply, parking space available for bikes. Ideal for students and office staff.', 7500, 'Campus Road', '1RK Flat', 'Water, WiFi, Bike Parking', JSON.stringify(['https://images.unsplash.com/photo-1522708323590-d24dbb6b0267?auto=format&fit=crop&w=800&q=80']), 'Available', 'Student/Bachelor', '24hr Boring', 13.0]
+        sql: `INSERT INTO rooms (gharbeti_id, owner_id, title, description, rent, tole_area, room_type, amenities, photos, status, tenant_preference, water_type, electricity_rate, latitude, longitude, last_confirmed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
+        args: [gharbetiId, gharbetiId, 'Spacious 1RK Flat near Campus Road', 'Peaceful environment, 24/7 water supply, parking space available for bikes. Ideal for students and office staff.', 7500, 'Campus Road', '1RK Flat', 'Water, WiFi, Bike Parking', JSON.stringify(['https://images.unsplash.com/photo-1522708323590-d24dbb6b0267?auto=format&fit=crop&w=800&q=80']), 'Available', 'Student/Bachelor', '24hr Boring', 13.0, 28.6942, 80.5898]
       });
 
       await client.execute({
-        sql: `INSERT INTO rooms (gharbeti_id, owner_id, title, description, rent, tole_area, room_type, amenities, photos, status, tenant_preference, water_type, electricity_rate, last_confirmed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
-        args: [gharbetiId, gharbetiId, 'Single Room near Traffic Chowk', 'Prime location in the heart of Dhangadhi bazaar. Walking distance to market and bus station.', 5000, 'Traffic Chowk', 'Single Room', 'Electricity, Water', JSON.stringify(['https://images.unsplash.com/photo-1502672260266-1c1ef2d93688?auto=format&fit=crop&w=800&q=80']), 'Available', 'Any', 'Drinking + Boring', 12.0]
+        sql: `INSERT INTO rooms (gharbeti_id, owner_id, title, description, rent, tole_area, room_type, amenities, photos, status, tenant_preference, water_type, electricity_rate, latitude, longitude, last_confirmed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
+        args: [gharbetiId, gharbetiId, 'Single Room near Traffic Chowk', 'Prime location in the heart of Dhangadhi bazaar. Walking distance to market and bus station.', 5000, 'Traffic Chowk', 'Single Room', 'Electricity, Water', JSON.stringify(['https://images.unsplash.com/photo-1502672260266-1c1ef2d93688?auto=format&fit=crop&w=800&q=80']), 'Available', 'Any', 'Drinking + Boring', 12.0, 28.6915, 80.5784]
       });
 
       await client.execute({
-        sql: `INSERT INTO rooms (gharbeti_id, owner_id, title, description, rent, tole_area, room_type, amenities, photos, status, tenant_preference, water_type, electricity_rate, last_confirmed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
-        args: [gharbetiId, gharbetiId, 'Furnished 2BHK Flat in Hasanpur', 'Brand new building with modern amenities, attached bathroom, modular kitchen, and inverter backup.', 15000, 'Hasanpur', '2BHK Flat', 'Water, WiFi, Parking, Backup Power', JSON.stringify(['https://images.unsplash.com/photo-1560448204-e02f11c3d0e2?auto=format&fit=crop&w=800&q=80']), 'Available', 'Family', '24hr Boring', 14.0]
+        sql: `INSERT INTO rooms (gharbeti_id, owner_id, title, description, rent, tole_area, room_type, amenities, photos, status, tenant_preference, water_type, electricity_rate, latitude, longitude, last_confirmed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
+        args: [gharbetiId, gharbetiId, 'Furnished 2BHK Flat in Hasanpur', 'Brand new building with modern amenities, attached bathroom, modular kitchen, and inverter backup.', 15000, 'Hasanpur', '2BHK Flat', 'Water, WiFi, Parking, Backup Power', JSON.stringify(['https://images.unsplash.com/photo-1560448204-e02f11c3d0e2?auto=format&fit=crop&w=800&q=80']), 'Available', 'Family', '24hr Boring', 14.0, 28.7010, 80.5950]
       });
 
       await client.execute({

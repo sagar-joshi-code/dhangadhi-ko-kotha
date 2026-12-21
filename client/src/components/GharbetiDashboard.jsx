@@ -1,6 +1,65 @@
 import React, { useState, useEffect } from 'react';
 import { API_URL } from '../config';
-import { Plus, Edit, Trash2, CheckCircle, MapPin, MessageSquare, Shield, Home, X, Sparkles } from 'lucide-react';
+import { Plus, Edit, Trash2, CheckCircle, MapPin, MessageSquare, Shield, Home, X, Sparkles, Navigation } from 'lucide-react';
+import { MapContainer, TileLayer, Marker, useMapEvents } from 'react-leaflet';
+import L from 'leaflet';
+import markerIcon2x from 'leaflet/dist/images/marker-icon-2x.png';
+import markerIcon from 'leaflet/dist/images/marker-icon.png';
+import markerShadow from 'leaflet/dist/images/marker-shadow.png';
+
+delete L.Icon.Default.prototype._getIconUrl;
+L.Icon.Default.mergeOptions({
+  iconRetinaUrl: markerIcon2x,
+  iconUrl: markerIcon,
+  shadowUrl: markerShadow,
+});
+
+function LocationPicker({ latitude, longitude, setLatitude, setLongitude, onUseMyLocation }) {
+  const center = [latitude || 28.6942, longitude || 80.5898];
+
+  function LocationEvents() {
+    useMapEvents({
+      click(e) {
+        setLatitude(e.latlng.lat);
+        setLongitude(e.latlng.lng);
+      },
+    });
+    return null;
+  }
+
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center justify-between">
+        <label className="block text-xs font-semibold text-gray-700">Pin Location on Map (Click to place pin)</label>
+        <div className="flex items-center space-x-3">
+          <button
+            type="button"
+            onClick={onUseMyLocation}
+            className="bg-red-50 hover:bg-red-100 text-red-600 px-2.5 py-1 rounded-lg text-xs font-bold transition-all flex items-center space-x-1"
+          >
+            <Navigation className="w-3 h-3" />
+            <span>Use My Location</span>
+          </button>
+          <span className="text-[11px] text-gray-500">
+            {latitude && longitude ? `${Number(latitude).toFixed(4)}, ${Number(longitude).toFixed(4)}` : 'Dhangadhi'}
+          </span>
+        </div>
+      </div>
+      <div className="h-48 rounded-xl overflow-hidden border border-gray-200 z-0 relative">
+        <MapContainer center={center} zoom={14} style={{ height: '100%', width: '100%' }}>
+          <TileLayer
+            attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+            url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+          />
+          <LocationEvents />
+          {latitude && longitude && (
+            <Marker position={[Number(latitude), Number(longitude)]} />
+          )}
+        </MapContainer>
+      </div>
+    </div>
+  );
+}
 
 export default function GharbetiDashboard({ user, token }) {
   const [rooms, setRooms] = useState([]);
@@ -21,6 +80,8 @@ export default function GharbetiDashboard({ user, token }) {
   const [tenantPreference, setTenantPreference] = useState('Any');
   const [waterType, setWaterType] = useState('24hr Boring');
   const [electricityRate, setElectricityRate] = useState('13');
+  const [latitude, setLatitude] = useState(28.6942);
+  const [longitude, setLongitude] = useState(80.5898);
 
   const toleOptions = [
     'Campus Road',
@@ -91,6 +152,22 @@ export default function GharbetiDashboard({ user, token }) {
     }
   };
 
+  const handleUseMyLocation = () => {
+    if (!navigator.geolocation) {
+      alert('Geolocation is not supported by your browser');
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        setLatitude(position.coords.latitude);
+        setLongitude(position.coords.longitude);
+      },
+      (error) => {
+        alert('Unable to retrieve your location: ' + error.message);
+      }
+    );
+  };
+
   const handleOpenAdd = () => {
     setEditingRoom(null);
     setTitle('');
@@ -104,6 +181,8 @@ export default function GharbetiDashboard({ user, token }) {
     setTenantPreference('Any');
     setWaterType('24hr Boring');
     setElectricityRate('13');
+    setLatitude(28.6942);
+    setLongitude(80.5898);
     setIsModalOpen(true);
   };
 
@@ -120,6 +199,8 @@ export default function GharbetiDashboard({ user, token }) {
     setTenantPreference(room.tenant_preference || 'Any');
     setWaterType(room.water_type || '24hr Boring');
     setElectricityRate(room.electricity_rate !== undefined ? String(room.electricity_rate) : '13');
+    setLatitude(room.latitude !== undefined && room.latitude !== null ? room.latitude : 28.6942);
+    setLongitude(room.longitude !== undefined && room.longitude !== null ? room.longitude : 80.5898);
     setIsModalOpen(true);
   };
 
@@ -136,7 +217,9 @@ export default function GharbetiDashboard({ user, token }) {
       status,
       tenant_preference: tenantPreference,
       water_type: waterType,
-      electricity_rate: Number(electricityRate)
+      electricity_rate: Number(electricityRate),
+      latitude: latitude ? Number(latitude) : null,
+      longitude: longitude ? Number(longitude) : null
     };
 
     try {
@@ -515,6 +598,16 @@ export default function GharbetiDashboard({ user, token }) {
                     className="w-full p-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-red-500"
                   />
                 </div>
+              </div>
+
+              <div>
+                <LocationPicker
+                  latitude={latitude}
+                  longitude={longitude}
+                  setLatitude={setLatitude}
+                  setLongitude={setLongitude}
+                  onUseMyLocation={handleUseMyLocation}
+                />
               </div>
 
               <div>

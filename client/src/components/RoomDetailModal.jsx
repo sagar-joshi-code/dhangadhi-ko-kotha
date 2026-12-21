@@ -1,5 +1,17 @@
 import React, { useState } from 'react';
 import { X, MapPin, Phone, MessageSquare, CheckCircle, Shield, User, Send, ExternalLink } from 'lucide-react';
+import { MapContainer, TileLayer, Marker } from 'react-leaflet';
+import L from 'leaflet';
+import markerIcon2x from 'leaflet/dist/images/marker-icon-2x.png';
+import markerIcon from 'leaflet/dist/images/marker-icon.png';
+import markerShadow from 'leaflet/dist/images/marker-shadow.png';
+
+delete L.Icon.Default.prototype._getIconUrl;
+L.Icon.Default.mergeOptions({
+  iconRetinaUrl: markerIcon2x,
+  iconUrl: markerIcon,
+  shadowUrl: markerShadow,
+});
 
 export default function RoomDetailModal({ room, isOpen, onClose, user, onSendInquiry }) {
   const [messageText, setMessageText] = useState('');
@@ -133,6 +145,32 @@ export default function RoomDetailModal({ room, isOpen, onClose, user, onSendInq
                         <span>{amenity}</span>
                       </span>
                     ))}
+                  </div>
+                </div>
+              )}
+
+              {room.latitude && room.longitude && (
+                <div className="space-y-2 pt-2">
+                  <div className="flex items-center justify-between">
+                    <h4 className="text-sm font-bold text-gray-900">Map Location & Directions</h4>
+                    <a
+                      href={`https://www.google.com/maps?q=${room.latitude},${room.longitude}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-xs font-bold text-red-600 hover:underline flex items-center space-x-1"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      <span>Open Directions</span>
+                    </a>
+                  </div>
+                  <div className="h-48 rounded-2xl overflow-hidden border border-gray-200 z-0">
+                    <MapContainer center={[room.latitude, room.longitude]} zoom={15} style={{ height: '100%', width: '100%' }}>
+                      <TileLayer
+                        attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+                        url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+                      />
+                      <Marker position={[room.latitude, room.longitude]} />
+                    </MapContainer>
                   </div>
                 </div>
               )}

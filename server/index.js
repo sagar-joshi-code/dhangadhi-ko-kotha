@@ -249,7 +249,7 @@ app.post('/api/rooms', authenticateToken, (req, res) => {
     return res.status(403).json({ error: 'Only Gharbeti can add rooms' });
   }
 
-  const { title, description, rent, tole_area, room_type, amenities, photos, status, tenant_preference, water_type, electricity_rate } = req.body;
+  const { title, description, rent, tole_area, room_type, amenities, photos, status, tenant_preference, water_type, electricity_rate, latitude, longitude } = req.body;
   if (!title || rent === undefined || !tole_area) {
     return res.status(400).json({ error: 'Title, rent and tole/area are required' });
   }
@@ -257,6 +257,16 @@ app.post('/api/rooms', authenticateToken, (req, res) => {
   const numRent = Number(rent);
   if (isNaN(numRent) || numRent <= 0) {
     return res.status(400).json({ error: 'NPR rent must be a number greater than 0' });
+  }
+
+  const numLat = latitude !== undefined && latitude !== null && latitude !== '' ? Number(latitude) : null;
+  const numLng = longitude !== undefined && longitude !== null && longitude !== '' ? Number(longitude) : null;
+
+  if (numLat !== null && (isNaN(numLat) || numLat < -90 || numLat > 90)) {
+    return res.status(400).json({ error: 'Invalid latitude (must be between -90 and 90)' });
+  }
+  if (numLng !== null && (isNaN(numLng) || numLng < -180 || numLng > 180)) {
+    return res.status(400).json({ error: 'Invalid longitude (must be between -180 and 180)' });
   }
 
   const cleanTitle = String(title).trim();
@@ -274,8 +284,8 @@ app.post('/api/rooms', authenticateToken, (req, res) => {
   const photosJson = JSON.stringify(photosArray);
 
   db.run(
-    `INSERT INTO rooms (gharbeti_id, owner_id, title, description, rent, tole_area, room_type, amenities, photos, status, tenant_preference, water_type, electricity_rate, last_confirmed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
-    [req.user.id, req.user.id, cleanTitle, cleanDescription, numRent, cleanTole, cleanRoomType, amenitiesStr, photosJson, cleanStatus, cleanTenantPref, cleanWaterType, numElectricity],
+    `INSERT INTO rooms (gharbeti_id, owner_id, title, description, rent, tole_area, room_type, amenities, photos, status, tenant_preference, water_type, electricity_rate, latitude, longitude, last_confirmed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
+    [req.user.id, req.user.id, cleanTitle, cleanDescription, numRent, cleanTole, cleanRoomType, amenitiesStr, photosJson, cleanStatus, cleanTenantPref, cleanWaterType, numElectricity, numLat, numLng],
     function(err) {
       if (err) return res.status(500).json({ error: err.message });
       res.status(201).json({ id: this.lastID, message: 'Room created successfully' });
@@ -301,7 +311,7 @@ app.put('/api/rooms/:id', authenticateToken, (req, res) => {
       return res.status(403).json({ error: 'Unauthorized: owner_id mismatch' });
     }
 
-    const { title, description, rent, tole_area, room_type, amenities, photos, status, tenant_preference, water_type, electricity_rate } = req.body;
+    const { title, description, rent, tole_area, room_type, amenities, photos, status, tenant_preference, water_type, electricity_rate, latitude, longitude } = req.body;
     
     let newRent = room.rent;
     if (rent !== undefined) {
@@ -310,6 +320,32 @@ app.put('/api/rooms/:id', authenticateToken, (req, res) => {
         return res.status(400).json({ error: 'NPR rent must be a number greater than 0' });
       }
       newRent = numRent;
+    }
+
+    let newLat = room.latitude;
+    if (latitude !== undefined) {
+      if (latitude === null || latitude === '') {
+        newLat = null;
+      } else {
+        const numLat = Number(latitude);
+        if (isNaN(numLat) || numLat < -90 || numLat > 90) {
+          return res.status(400).json({ error: 'Invalid latitude (must be between -90 and 90)' });
+        }
+        newLat = numLat;
+      }
+    }
+
+    let newLng = room.longitude;
+    if (longitude !== undefined) {
+      if (longitude === null || longitude === '') {
+        newLng = null;
+      } else {
+        const numLng = Number(longitude);
+        if (isNaN(numLng) || numLng < -180 || numLng > 180) {
+          return res.status(400).json({ error: 'Invalid longitude (must be between -180 and 180)' });
+        }
+        newLng = numLng;
+      }
     }
 
     const cleanTitle = title !== undefined ? String(title).trim() : room.title;
@@ -329,7 +365,7 @@ app.put('/api/rooms/:id', authenticateToken, (req, res) => {
     const photosJson = photos !== undefined ? JSON.stringify(Array.isArray(photos) ? photos.map(p => String(p).trim()) : [photos]) : room.photos;
 
     db.run(
-      `UPDATE rooms SET title = ?, description = ?, rent = ?, tole_area = ?, room_type = ?, amenities = ?, photos = ?, status = ?, tenant_preference = ?, water_type = ?, electricity_rate = ? WHERE id = ?`,
+      `UPDATE rooms SET title = ?, description = ?, rent = ?, tole_area = ?, room_type = ?, amenities = ?, photos = ?, status = ?, tenant_preference = ?, water_type = ?, electricity_rate = ?, latitude = ?, longitude = ? WHERE id = ?`,
       [
         cleanTitle,
         cleanDescription,
@@ -342,6 +378,8 @@ app.put('/api/rooms/:id', authenticateToken, (req, res) => {
         cleanTenantPref,
         cleanWaterType,
         numElectricity,
+        newLat,
+        newLng,
         roomId
       ],
       (err) => {

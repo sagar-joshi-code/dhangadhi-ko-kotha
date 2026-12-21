@@ -8,6 +8,18 @@ import TenantDashboard from './components/TenantDashboard';
 import AdminDashboard from './components/AdminDashboard';
 import { API_URL } from './config';
 import { Search, MapPin, SlidersHorizontal, Home, Building2, Shield, Sparkles } from 'lucide-react';
+import { MapContainer, TileLayer, Marker, Popup } from 'react-leaflet';
+import L from 'leaflet';
+import markerIcon2x from 'leaflet/dist/images/marker-icon-2x.png';
+import markerIcon from 'leaflet/dist/images/marker-icon.png';
+import markerShadow from 'leaflet/dist/images/marker-shadow.png';
+
+delete L.Icon.Default.prototype._getIconUrl;
+L.Icon.Default.mergeOptions({
+  iconRetinaUrl: markerIcon2x,
+  iconUrl: markerIcon,
+  shadowUrl: markerShadow,
+});
 
 export default function App() {
   const [user, setUser] = useState(null);
@@ -25,6 +37,7 @@ export default function App() {
   const [selectedRoomType, setSelectedRoomType] = useState('');
   const [minRent, setMinRent] = useState('');
   const [maxRent, setMaxRent] = useState('');
+  const [viewMode, setViewMode] = useState('list'); // 'list' or 'map'
 
   const toleOptions = [
     'Campus Road',
@@ -272,6 +285,22 @@ export default function App() {
                     <option value="Hostel Room">Hostel Room</option>
                   </select>
 
+                  {/* List / Map View Toggle */}
+                  <div className="bg-gray-100 p-1 rounded-xl flex items-center space-x-1">
+                    <button
+                      onClick={() => setViewMode('list')}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${viewMode === 'list' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500 hover:text-gray-900'}`}
+                    >
+                      List View
+                    </button>
+                    <button
+                      onClick={() => setViewMode('map')}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${viewMode === 'map' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500 hover:text-gray-900'}`}
+                    >
+                      Map View
+                    </button>
+                  </div>
+
                   {(minRent || maxRent || selectedTole || selectedRoomType || searchQuery) && (
                     <button
                       onClick={() => {
@@ -305,6 +334,39 @@ export default function App() {
                   <Home className="w-12 h-12 text-gray-300 mx-auto mb-3" />
                   <h3 className="text-base font-bold text-gray-800">No rooms found matching your criteria</h3>
                   <p className="text-xs text-gray-500 mt-1 mb-4">Try adjusting your price range or Tole/Area filter.</p>
+                </div>
+              ) : viewMode === 'map' ? (
+                <div className="bg-white p-4 rounded-3xl border border-gray-100 shadow-sm">
+                  <div className="h-[600px] rounded-2xl overflow-hidden z-0">
+                    <MapContainer center={[28.6942, 80.5898]} zoom={14} style={{ height: '100%', width: '100%' }}>
+                      <TileLayer
+                        attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+                        url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+                      />
+                      {filteredRooms.filter(r => r.latitude && r.longitude).map(room => (
+                        <Marker key={room.id} position={[room.latitude, room.longitude]}>
+                          <Popup>
+                            <div className="p-1 space-y-2 max-w-xs">
+                              {room.photos && room.photos[0] && (
+                                <img src={room.photos[0]} alt="" className="w-full h-24 object-cover rounded-lg" />
+                              )}
+                              <div>
+                                <h4 className="font-bold text-gray-900 text-xs">{room.title}</h4>
+                                <p className="text-[11px] text-gray-500">{room.tole_area}</p>
+                                <p className="text-xs font-black text-red-600 mt-1">NPR {room.rent.toLocaleString()} /mo</p>
+                              </div>
+                              <button
+                                onClick={() => setSelectedRoom(room)}
+                                className="w-full bg-red-600 text-white font-bold py-1.5 rounded-lg text-xs"
+                              >
+                                View Details
+                              </button>
+                            </div>
+                          </Popup>
+                        </Marker>
+                      ))}
+                    </MapContainer>
+                  </div>
                 </div>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
