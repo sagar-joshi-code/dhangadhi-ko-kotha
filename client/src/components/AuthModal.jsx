@@ -22,8 +22,8 @@ export default function AuthModal({ isOpen, onClose, onLogin, onRegister }) {
       setError('Please enter a valid email address.');
       return;
     }
-    if (password.length < 6) {
-      setError('Password must be at least 6 characters long.');
+    if (password.length < 8) {
+      setError('Password must be at least 8 characters long.');
       return;
     }
     if (!isLogin) {

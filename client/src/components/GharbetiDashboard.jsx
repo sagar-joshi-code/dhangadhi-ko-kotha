@@ -18,6 +18,9 @@ export default function GharbetiDashboard({ user, token }) {
   const [amenities, setAmenities] = useState('Water, WiFi, Bike Parking');
   const [photoUrl, setPhotoUrl] = useState('');
   const [status, setStatus] = useState('Available');
+  const [tenantPreference, setTenantPreference] = useState('Any');
+  const [waterType, setWaterType] = useState('24hr Boring');
+  const [electricityRate, setElectricityRate] = useState('13');
 
   const toleOptions = [
     'Campus Road',
@@ -472,6 +475,46 @@ export default function GharbetiDashboard({ user, token }) {
                   placeholder="Water, WiFi, Bike Parking, Attached Bath"
                   className="w-full p-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-red-500"
                 />
+              </div>
+
+              <div className="grid grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-gray-700 mb-1">Tenant Pref</label>
+                  <select
+                    value={tenantPreference}
+                    onChange={(e) => setTenantPreference(e.target.value)}
+                    className="w-full p-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-red-500"
+                  >
+                    <option value="Any">Any</option>
+                    <option value="Student/Bachelor">Student/Bachelor</option>
+                    <option value="Family">Family</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-gray-700 mb-1">Water Type</label>
+                  <select
+                    value={waterType}
+                    onChange={(e) => setWaterType(e.target.value)}
+                    className="w-full p-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-red-500"
+                  >
+                    <option value="24hr Boring">24hr Boring</option>
+                    <option value="Drinking + Boring">Drinking + Boring</option>
+                    <option value="Scheduled">Scheduled</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-gray-700 mb-1">Electricity (NPR/u)</label>
+                  <input
+                    type="number"
+                    step="0.5"
+                    value={electricityRate}
+                    onChange={(e) => setElectricityRate(e.target.value)}
+                    placeholder="13"
+                    className="w-full p-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-red-500"
+                  />
+                </div>
               </div>
 
               <div>
