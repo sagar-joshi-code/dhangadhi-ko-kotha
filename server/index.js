@@ -273,7 +273,7 @@ app.post('/api/rooms', authenticateToken, (req, res) => {
   const cleanDescription = description ? String(description).trim() : '';
   const cleanTole = String(tole_area).trim();
   const cleanRoomType = room_type ? String(room_type).trim() : 'Single Room';
-  const cleanStatus = status && ['Available', 'Rented'].includes(status) ? status : 'Available';
+  const cleanStatus = req.user.role === 'admin' && status && ['Available', 'Rented', 'Pending', 'Under Review'].includes(status) ? status : 'Pending';
 
   const cleanTenantPref = tenant_preference && ['Any', 'Student/Bachelor', 'Family'].includes(tenant_preference) ? tenant_preference : 'Any';
   const cleanWaterType = water_type && ['24hr Boring', 'Drinking + Boring', 'Scheduled'].includes(water_type) ? water_type : '24hr Boring';
@@ -291,6 +291,58 @@ app.post('/api/rooms', authenticateToken, (req, res) => {
       res.status(201).json({ id: this.lastID, message: 'Room created successfully' });
     }
   );
+});
+
+// Report a room (deduplicated per authenticated user id or client IP)
+app.post('/api/rooms/:id/report', (req, res) => {
+  const roomId = Number(req.params.id);
+  if (isNaN(roomId)) return res.status(400).json({ error: 'Invalid room ID' });
+
+  const allowedReasons = [
+    'Fake photo or details',
+    'Asked advance money',
+    'Broker pretending to be owner',
+    'Already rented'
+  ];
+  const { reason } = req.body;
+  if (!reason || !allowedReasons.includes(reason)) {
+    return res.status(400).json({ error: 'Invalid report reason' });
+  }
+
+  const reporterKey = req.user ? `user:${req.user.id}` : `ip:${req.ip}`;
+
+  db.get(`SELECT id FROM rooms WHERE id = ?`, [roomId], (err, room) => {
+    if (err) return res.status(500).json({ error: err.message });
+    if (!room) return res.status(404).json({ error: 'Room not found' });
+
+    db.run(
+      `INSERT OR IGNORE INTO room_reports (room_id, reason, reporter_key) VALUES (?, ?, ?)`,
+      [roomId, reason, reporterKey],
+      function(err) {
+        if (err) return res.status(500).json({ error: err.message });
+        db.get(
+          `SELECT COUNT(*) as count FROM room_reports WHERE room_id = ?`,
+          [roomId],
+          (err, row) => {
+            if (err) return res.status(500).json({ error: err.message });
+            const reportCount = Number(row.count);
+            if (reportCount >= 3) {
+              db.run(
+                `UPDATE rooms SET status = 'Under Review' WHERE id = ?`,
+                [roomId],
+                (err) => {
+                  if (err) return res.status(500).json({ error: err.message });
+                  res.json({ message: 'Room reported successfully', status: 'Under Review', reports: reportCount });
+                }
+              );
+            } else {
+              res.json({ message: 'Room reported successfully', reports: reportCount });
+            }
+          }
+        );
+      }
+    );
+  });
 });
 
 // Update room (Owner Gharbeti only)
@@ -492,6 +544,26 @@ app.get('/api/admin/rooms', authenticateToken, (req, res) => {
         photos: row.photos ? JSON.parse(row.photos) : []
       }));
       res.json(rooms);
+    }
+  );
+});
+
+// Admin: Approve a reported room
+app.patch('/api/admin/rooms/:id/approve', authenticateToken, (req, res) => {
+  if (req.user.role !== 'admin') {
+    return res.status(403).json({ error: 'Admin access required' });
+  }
+
+  const roomId = Number(req.params.id);
+  if (isNaN(roomId)) return res.status(400).json({ error: 'Invalid room ID' });
+
+  db.run(
+    `UPDATE rooms SET status = 'Available', last_confirmed_at = CURRENT_TIMESTAMP WHERE id = ?`,
+    [roomId],
+    function(err) {
+      if (err) return res.status(500).json({ error: err.message });
+      if (this.changes === 0) return res.status(404).json({ error: 'Room not found' });
+      res.json({ message: 'Room approved successfully', status: 'Available' });
     }
   );
 });

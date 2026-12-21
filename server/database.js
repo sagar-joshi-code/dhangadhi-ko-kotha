@@ -89,7 +89,7 @@ async function initDb() {
       room_type TEXT DEFAULT 'Single Room',
       amenities TEXT,
       photos TEXT,
-      status TEXT CHECK(status IN ('Available', 'Rented')) DEFAULT 'Available',
+      status TEXT CHECK(status IN ('Available', 'Rented', 'Pending', 'Under Review')) DEFAULT 'Available',
       tenant_preference TEXT DEFAULT 'Any',
       water_type TEXT DEFAULT '24hr Boring',
       electricity_rate REAL DEFAULT 13.0,
@@ -120,6 +120,15 @@ async function initDb() {
       FOREIGN KEY(room_id) REFERENCES rooms(id),
       FOREIGN KEY(sender_id) REFERENCES users(id),
       FOREIGN KEY(recipient_id) REFERENCES users(id)
+    )`);
+
+    await client.execute(`CREATE TABLE IF NOT EXISTS room_reports (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      room_id INTEGER NOT NULL,
+      reason TEXT NOT NULL,
+      reporter_key TEXT NOT NULL,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE(room_id, reporter_key)
     )`);
 
     // Check seed data

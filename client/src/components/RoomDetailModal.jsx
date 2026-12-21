@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { API_URL } from '../config';
 import { X, MapPin, Phone, MessageSquare, CheckCircle, Shield, User, Send, ExternalLink } from 'lucide-react';
 import { MapContainer, TileLayer, Marker } from 'react-leaflet';
 import L from 'leaflet';
@@ -19,6 +20,9 @@ export default function RoomDetailModal({ room, isOpen, onClose, user, onSendInq
   const [sending, setSending] = useState(false);
   const [successMsg, setSuccessMsg] = useState('');
   const [activePhotoIdx, setActivePhotoIdx] = useState(0);
+  const [reportReason, setReportReason] = useState('');
+  const [reporting, setReporting] = useState(false);
+  const [reportResult, setReportResult] = useState(null);
 
   if (!isOpen || !room) return null;
 
@@ -46,6 +50,28 @@ export default function RoomDetailModal({ room, isOpen, onClose, user, onSendInq
       alert(err.message || 'Failed to send inquiry');
     } finally {
       setSending(false);
+    }
+  };
+
+  const handleReportSubmit = async (e) => {
+    e.preventDefault();
+    if (!reportReason) return;
+    setReporting(true);
+    setReportResult(null);
+    try {
+      const res = await fetch(`${API_URL}/api/rooms/${room.id}/report`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason: reportReason })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Report failed');
+      setReportResult({ type: 'success', message: data.message || 'Listing reported successfully.' });
+      setReportReason('');
+    } catch (err) {
+      setReportResult({ type: 'error', message: err.message || 'Failed to submit report' });
+    } finally {
+      setReporting(false);
     }
   };
 
@@ -109,7 +135,7 @@ export default function RoomDetailModal({ room, isOpen, onClose, user, onSendInq
                 <div className="text-right">
                   <span className="text-xs text-gray-500 block font-medium">Status</span>
                   <span className={`px-3 py-1 rounded-full text-xs font-bold inline-block mt-1 ${room.status === 'Available' ? 'bg-emerald-500 text-white' : 'bg-amber-500 text-white'}`}>
-                    {room.status}
+                    {room.status === 'Available' ? 'Admin Verified' : room.status}
                   </span>
                 </div>
               </div>
@@ -209,6 +235,13 @@ export default function RoomDetailModal({ room, isOpen, onClose, user, onSendInq
                     <ExternalLink className="w-4 h-4" />
                     <span>Chat on WhatsApp</span>
                   </a>
+
+                  {/* Safety Notice */}
+                  <div className="bg-amber-50 border border-amber-200 p-2.5 rounded-xl">
+                    <p className="text-[11px] text-amber-800 font-medium leading-relaxed">
+                      ⚠️ Kotha naheri eSewa/Khalti bata advance paisa napathaunu hola. Always visit the room in Dhangadhi first.
+                    </p>
+                  </div>
                 </div>
               </div>
 
@@ -255,6 +288,45 @@ export default function RoomDetailModal({ room, isOpen, onClose, user, onSendInq
                   >
                     <Send className="w-3.5 h-3.5" />
                     <span>{sending ? 'Sending...' : 'Send Message'}</span>
+                  </button>
+                </form>
+              </div>
+
+              {/* Report Listing Form */}
+              <div className="bg-white p-5 rounded-2xl border border-gray-200 shadow-sm">
+                <h4 className="text-xs font-bold text-gray-900 uppercase tracking-wider mb-3 flex items-center space-x-1.5">
+                  <Shield className="w-4 h-4 text-amber-600" />
+                  <span>Report Listing</span>
+                </h4>
+
+                {reportResult && (
+                  <div className={`mb-3 p-2.5 rounded-xl text-xs font-semibold text-center ${reportResult.type === 'success' ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-700'}`}>
+                    {reportResult.message}
+                  </div>
+                )}
+
+                <form onSubmit={handleReportSubmit} className="space-y-2.5">
+                  <div>
+                    <select
+                      value={reportReason}
+                      onChange={(e) => setReportReason(e.target.value)}
+                      className="w-full p-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-amber-500"
+                    >
+                      <option value="">Select a reason</option>
+                      <option value="Fake photo or details">Fake photo or details</option>
+                      <option value="Asked advance money">Asked advance money</option>
+                      <option value="Broker pretending to be owner">Broker pretending to be owner</option>
+                      <option value="Already rented">Already rented</option>
+                    </select>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={reporting || !reportReason}
+                    className="w-full bg-amber-500 hover:bg-amber-600 text-white font-semibold py-2.5 rounded-xl text-xs transition-all shadow-sm disabled:opacity-50 flex items-center justify-center space-x-1.5"
+                  >
+                    <Shield className="w-3.5 h-3.5" />
+                    <span>{reporting ? 'Reporting...' : 'Submit Report'}</span>
                   </button>
                 </form>
               </div>
