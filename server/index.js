@@ -29,6 +29,12 @@ if (process.env.CLOUDINARY_URL) {
     api_secret: process.env.CLOUDINARY_API_SECRET
   });
 }
+console.log("Cloudinary check:", {
+  hasCloudinaryUrl: Boolean(process.env.CLOUDINARY_URL),
+  cloudName: cloudinary.config().cloud_name,
+  apiKey: cloudinary.config().api_key,
+  secretLength: (cloudinary.config().api_secret || "").length,
+});
 
 const upload = multer({
   storage: multer.memoryStorage(),
