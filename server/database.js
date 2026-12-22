@@ -103,7 +103,8 @@ async function initDb() {
 
     // Migration: rebuild rooms table if its CHECK constraint omits 'Pending' or 'Under Review'
     try {
-      const row = await client.get("SELECT sql FROM sqlite_master WHERE type='table' AND name='rooms'");
+      const res = await client.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='rooms'");
+      const row = res.rows && res.rows.length > 0 ? res.rows[0] : undefined;
       const roomsSql = row && row.sql ? row.sql : '';
       const oldCheck = roomsSql.includes("CHECK (status IN ('Available', 'Rented'))");
       const missing = oldCheck && !roomsSql.includes("'Pending'") && !roomsSql.includes("'Under Review'");
