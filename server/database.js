@@ -101,6 +101,46 @@ async function initDb() {
       FOREIGN KEY(owner_id) REFERENCES users(id)
     )`);
 
+    // Migration: rebuild rooms table if its CHECK constraint omits 'Pending' or 'Under Review'
+    try {
+      const row = await client.get("SELECT sql FROM sqlite_master WHERE type='table' AND name='rooms'");
+      const roomsSql = row && row.sql ? row.sql : '';
+      const oldCheck = roomsSql.includes("CHECK (status IN ('Available', 'Rented'))");
+      const missing = oldCheck && !roomsSql.includes("'Pending'") && !roomsSql.includes("'Under Review'");
+      if (missing) {
+        await client.execute(`PRAGMA foreign_keys=OFF`);
+        await client.execute(`CREATE TABLE rooms_new (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          gharbeti_id INTEGER,
+          owner_id INTEGER,
+          title TEXT NOT NULL,
+          description TEXT,
+          rent REAL NOT NULL,
+          tole_area TEXT NOT NULL,
+          room_type TEXT DEFAULT 'Single Room',
+          amenities TEXT,
+          photos TEXT,
+          status TEXT CHECK(status IN ('Available', 'Rented', 'Pending', 'Under Review')) DEFAULT 'Available',
+          tenant_preference TEXT DEFAULT 'Any',
+          water_type TEXT DEFAULT '24hr Boring',
+          electricity_rate REAL DEFAULT 13.0,
+          latitude REAL,
+          longitude REAL,
+          last_confirmed_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+          created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+          FOREIGN KEY(gharbeti_id) REFERENCES users(id),
+          FOREIGN KEY(owner_id) REFERENCES users(id)
+        )`);
+        await client.execute(`INSERT INTO rooms_new SELECT * FROM rooms`);
+        await client.execute(`DROP TABLE rooms`);
+        await client.execute(`ALTER TABLE rooms_new RENAME TO rooms`);
+        await client.execute(`PRAGMA foreign_keys=ON`);
+        console.log('Rooms table rebuilt with expanded status CHECK constraint.');
+      }
+    } catch (e) {
+      console.error('Rooms status migration error:', e);
+    }
+
     // Run migrations safely
     try { await client.execute(`ALTER TABLE rooms ADD COLUMN tenant_preference TEXT DEFAULT 'Any'`); } catch (e) {}
     try { await client.execute(`ALTER TABLE rooms ADD COLUMN water_type TEXT DEFAULT '24hr Boring'`); } catch (e) {}
