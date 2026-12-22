@@ -106,9 +106,11 @@ async function initDb() {
       const res = await client.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='rooms'");
       const row = res.rows && res.rows.length > 0 ? res.rows[0] : undefined;
       const roomsSql = row && row.sql ? row.sql : '';
-      const oldCheck = roomsSql.includes("CHECK (status IN ('Available', 'Rented'))");
-      const missing = oldCheck && !roomsSql.includes("'Pending'") && !roomsSql.includes("'Under Review'");
-      if (missing) {
+      const hasPending = roomsSql.includes("'Pending'");
+      const hasUnderReview = roomsSql.includes("'Under Review'");
+      const needsRebuild = roomsSql.includes('CHECK') && (!hasPending || !hasUnderReview);
+      if (needsRebuild) {
+        const cols = 'id, gharbeti_id, owner_id, title, description, rent, tole_area, room_type, amenities, photos, status, tenant_preference, water_type, electricity_rate, latitude, longitude, last_confirmed_at, created_at';
         await client.execute(`PRAGMA foreign_keys=OFF`);
         await client.execute(`CREATE TABLE rooms_new (
           id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -132,7 +134,7 @@ async function initDb() {
           FOREIGN KEY(gharbeti_id) REFERENCES users(id),
           FOREIGN KEY(owner_id) REFERENCES users(id)
         )`);
-        await client.execute(`INSERT INTO rooms_new SELECT * FROM rooms`);
+        await client.execute(`INSERT INTO rooms_new (${cols}) SELECT ${cols} FROM rooms`);
         await client.execute(`DROP TABLE rooms`);
         await client.execute(`ALTER TABLE rooms_new RENAME TO rooms`);
         await client.execute(`PRAGMA foreign_keys=ON`);
