@@ -13,6 +13,7 @@ import L from 'leaflet';
 import markerIcon2x from 'leaflet/dist/images/marker-icon-2x.png';
 import markerIcon from 'leaflet/dist/images/marker-icon.png';
 import markerShadow from 'leaflet/dist/images/marker-shadow.png';
+import { matchesRoomSearch } from './searchRooms';
 
 delete L.Icon.Default.prototype._getIconUrl;
 L.Icon.Default.mergeOptions({
@@ -175,16 +176,8 @@ export default function App() {
     return data;
   };
 
-  // Filter rooms by search query on title or description
-  const filteredRooms = rooms.filter(room => {
-    if (!searchQuery) return true;
-    const q = searchQuery.toLowerCase();
-    return (
-      room.title.toLowerCase().includes(q) ||
-      room.tole_area.toLowerCase().includes(q) ||
-      (room.description && room.description.toLowerCase().includes(q))
-    );
-  });
+  // Filter rooms by search query on title, tole/area, description, and amenities
+  const filteredRooms = rooms.filter((room) => matchesRoomSearch(room, searchQuery));
 
   return (
     <div className="min-h-screen bg-gray-50 flex flex-col font-sans">
