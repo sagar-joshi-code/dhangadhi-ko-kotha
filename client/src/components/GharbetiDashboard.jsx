@@ -49,10 +49,10 @@ function LocationPicker({ latitude, longitude, setLatitude, setLongitude, onUseM
             className="bg-red-50 hover:bg-red-100 text-red-600 px-2.5 py-1 rounded-lg text-xs font-bold transition-all flex items-center space-x-1"
           >
             <Navigation className="w-3 h-3" />
-            <span>Use My Location</span>
+            <span>Use My Location (only if you are at the property)</span>
           </button>
           <span className="text-[11px] text-gray-500">
-            {latitude && longitude ? `${Number(latitude).toFixed(4)}, ${Number(longitude).toFixed(4)}` : 'Dhangadhi'}
+            {latitude && longitude ? `${Number(latitude).toFixed(4)}, ${Number(longitude).toFixed(4)}` : 'Location not selected'}
           </span>
         </div>
       </div>
@@ -91,8 +91,8 @@ export default function GharbetiDashboard({ user, token }) {
   const [tenantPreference, setTenantPreference] = useState('Any');
   const [waterType, setWaterType] = useState('24hr Boring');
   const [electricityRate, setElectricityRate] = useState('13');
-  const [latitude, setLatitude] = useState(28.6942);
-  const [longitude, setLongitude] = useState(80.5898);
+  const [latitude, setLatitude] = useState(null);
+  const [longitude, setLongitude] = useState(null);
 
   const toleOptions = [
     'Campus Road',
@@ -194,8 +194,8 @@ export default function GharbetiDashboard({ user, token }) {
     setTenantPreference('Any');
     setWaterType('24hr Boring');
     setElectricityRate('13');
-    setLatitude(28.6942);
-    setLongitude(80.5898);
+    setLatitude(null);
+    setLongitude(null);
     setIsModalOpen(true);
   };
 
@@ -212,13 +212,30 @@ export default function GharbetiDashboard({ user, token }) {
     setTenantPreference(room.tenant_preference || 'Any');
     setWaterType(room.water_type || '24hr Boring');
     setElectricityRate(room.electricity_rate !== undefined ? String(room.electricity_rate) : '13');
-    setLatitude(room.latitude !== undefined && room.latitude !== null ? room.latitude : 28.6942);
-    setLongitude(room.longitude !== undefined && room.longitude !== null ? room.longitude : 80.5898);
+    setLatitude(room.latitude !== undefined && room.latitude !== null ? room.latitude : null);
+    setLongitude(room.longitude !== undefined && room.longitude !== null ? room.longitude : null);
     setIsModalOpen(true);
   };
 
   const handleSubmitRoom = async (e) => {
     e.preventDefault();
+    const latProvided = latitude !== null && latitude !== undefined && latitude !== '';
+    const lngProvided = longitude !== null && longitude !== undefined && longitude !== '';
+
+    if (latProvided !== lngProvided) {
+      throw new Error('Please select both latitude and longitude for the property location.');
+    }
+
+    let latVal = null;
+    let lngVal = null;
+    if (latProvided) {
+      latVal = Number(latitude);
+      lngVal = Number(longitude);
+      if (!isFinite(latVal) || latVal < -90 || latVal > 90 || !isFinite(lngVal) || lngVal < -180 || lngVal > 180) {
+        throw new Error('Invalid property coordinates.');
+      }
+    }
+
     const payload = {
       title,
       description,
@@ -231,8 +248,8 @@ export default function GharbetiDashboard({ user, token }) {
       tenant_preference: tenantPreference,
       water_type: waterType,
       electricity_rate: Number(electricityRate),
-      latitude: latitude ? Number(latitude) : null,
-      longitude: longitude ? Number(longitude) : null
+      latitude: latVal,
+      longitude: lngVal
     };
 
     try {
