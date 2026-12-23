@@ -165,18 +165,24 @@ async function initDb() {
     try { await client.execute(`UPDATE rooms SET verification_status = 'Pending' WHERE verification_status IS NULL`); } catch (e) {}
 
     // Track applied schema migrations so the legacy availability_status backfill runs exactly once.
-    try { await client.execute(`CREATE TABLE IF NOT EXISTS schema_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, migration TEXT UNIQUE NOT NULL, applied_at DATETIME DEFAULT CURRENT_TIMESTAMP)`); } catch (e) {}
-
-    // One-time legacy availability_status backfill: rooms already marked 'Rented' stay 'Rented'.
-    // Runs only once (tracked in schema_migrations) so later manual availability_status changes are
-    // never overwritten on subsequent server startups.
+    // The migration-record check, backfill, and record insert run atomically in a single LibSQL
+    // write transaction so manual availability_status changes are never overwritten on restart,
+    // and any failure rolls back and propagates to initDb() (causing dbReady to reject).
+    const tx = await client.transaction();
     try {
-      const applied = await client.execute(`SELECT 1 FROM schema_migrations WHERE migration = 'availability_status_backfill' LIMIT 1`);
+      await tx.execute(`CREATE TABLE IF NOT EXISTS schema_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, migration TEXT UNIQUE NOT NULL, applied_at DATETIME DEFAULT CURRENT_TIMESTAMP)`);
+
+      const applied = await tx.execute(`SELECT 1 FROM schema_migrations WHERE migration = 'availability_status_backfill' LIMIT 1`);
       if (!applied.rows || applied.rows.length === 0) {
-        await client.execute(`UPDATE rooms SET availability_status = 'Rented' WHERE status = 'Rented' AND (availability_status IS NULL OR availability_status = 'Available')`);
-        await client.execute(`INSERT INTO schema_migrations (migration) VALUES ('availability_status_backfill')`);
+        await tx.execute(`UPDATE rooms SET availability_status = 'Rented' WHERE status = 'Rented' AND (availability_status IS NULL OR availability_status = 'Available')`);
+        await tx.execute(`INSERT INTO schema_migrations (migration) VALUES ('availability_status_backfill')`);
       }
-    } catch (e) {}
+
+      await tx.commit();
+    } catch (e) {
+      try { await tx.rollback(); } catch (_) {}
+      throw e;
+    }
 
     await client.execute(`CREATE TABLE IF NOT EXISTS inquiries (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
