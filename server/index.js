@@ -144,7 +144,7 @@ app.post('/api/auth/register', async (req, res) => {
 
     const cleanPhone = phone ? String(phone).trim() : '';
     if (cleanPhone && !nepaliPhoneRegex.test(cleanPhone)) {
-      return res.status(400).json({ error: 'Invalid Nepali phone number (must be 10 digits starting with 97 or 98)' });
+      return res.status(400).json({ error: 'Invalid Nepali phone number (must be 10 digits starting with 97 or 98, or normalized +977 format)' });
     }
 
     const hashedPassword = await bcrypt.hash(password, 10);
@@ -876,7 +876,7 @@ app.post('/api/inquiries', authenticateToken, (req, res) => {
   const cleanMessage = String(message).trim();
   const cleanPhone = phone ? String(phone).trim() : (req.user.phone || '');
   if (cleanPhone && !nepaliPhoneRegex.test(cleanPhone)) {
-    return res.status(400).json({ error: 'Invalid Nepali phone number (must be 10 digits starting with 97 or 98)' });
+    return res.status(400).json({ error: 'Invalid Nepali phone number (must be 10 digits starting with 97 or 98, or normalized +977 format)' });
   }
 
   db.get(`SELECT * FROM rooms WHERE id = ?`, [cleanRoomId], (err, room) => {
