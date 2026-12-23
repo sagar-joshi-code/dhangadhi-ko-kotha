@@ -104,65 +104,109 @@ async function initDb() {
     )`);
 
     // Migration: rebuild rooms table if its CHECK constraint omits 'Pending' or 'Under Review'
-    try {
-      const res = await client.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='rooms'");
-      const row = res.rows && res.rows.length > 0 ? res.rows[0] : undefined;
-      const roomsSql = row && row.sql ? row.sql : '';
-      const hasPending = roomsSql.includes("'Pending'");
-      const hasUnderReview = roomsSql.includes("'Under Review'");
-      const needsRebuild = roomsSql.includes('CHECK') && (!hasPending || !hasUnderReview);
-      if (needsRebuild) {
-        const cols = 'id, gharbeti_id, owner_id, title, description, rent, tole_area, room_type, amenities, photos, status, tenant_preference, water_type, electricity_rate, latitude, longitude, last_confirmed_at, created_at';
-        await client.execute(`PRAGMA foreign_keys=OFF`);
-        await client.execute(`CREATE TABLE rooms_new (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          gharbeti_id INTEGER,
-          owner_id INTEGER,
-          title TEXT NOT NULL,
-          description TEXT,
-          rent REAL NOT NULL,
-          tole_area TEXT NOT NULL,
-          room_type TEXT DEFAULT 'Single Room',
-          amenities TEXT,
-          photos TEXT,
-          status TEXT CHECK(status IN ('Available', 'Rented', 'Pending', 'Under Review')) DEFAULT 'Available',
-          verification_status TEXT DEFAULT 'Pending',
-          availability_status TEXT DEFAULT 'Available',
-          tenant_preference TEXT DEFAULT 'Any',
-          water_type TEXT DEFAULT '24hr Boring',
-          electricity_rate REAL DEFAULT 13.0,
-          latitude REAL,
-          longitude REAL,
-          last_confirmed_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-          created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-          FOREIGN KEY(gharbeti_id) REFERENCES users(id),
-          FOREIGN KEY(owner_id) REFERENCES users(id)
-        )`);
-        await client.execute(`INSERT INTO rooms_new (${cols}) SELECT ${cols} FROM rooms`);
-        await client.execute(`DROP TABLE rooms`);
-        await client.execute(`ALTER TABLE rooms_new RENAME TO rooms`);
-        await client.execute(`PRAGMA foreign_keys=ON`);
+    const res = await client.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='rooms'");
+    const row = res.rows && res.rows.length > 0 ? res.rows[0] : undefined;
+    const roomsSql = row && row.sql ? row.sql : '';
+    const hasPending = roomsSql.includes("'Pending'");
+    const hasUnderReview = roomsSql.includes("'Under Review'");
+    const needsRebuild = roomsSql.includes('CHECK') && (!hasPending || !hasUnderReview);
+    if (needsRebuild) {
+      const info = await client.execute(`PRAGMA table_info(rooms)`);
+      const existingCols = new Set((info.rows || []).map(r => r.name));
+      const targetCols = [
+        'id', 'gharbeti_id', 'owner_id', 'title', 'description', 'rent', 'tole_area', 'room_type', 'amenities', 'photos', 'status',
+        'verification_status', 'availability_status', 'tenant_preference', 'water_type', 'electricity_rate', 'latitude', 'longitude', 'last_confirmed_at', 'created_at'
+      ];
+      const defaults = {
+        verification_status: "'Pending'",
+        availability_status: "'Available'",
+        tenant_preference: "'Any'",
+        water_type: "'24hr Boring'",
+        electricity_rate: '13.0',
+        last_confirmed_at: 'CURRENT_TIMESTAMP',
+        created_at: 'CURRENT_TIMESTAMP',
+        status: "'Available'",
+        room_type: "'Single Room'"
+      };
+      const selectExprs = targetCols.map(col => {
+        if (existingCols.has(col)) return col;
+        if (Object.prototype.hasOwnProperty.call(defaults, col)) return `${defaults[col]} AS ${col}`;
+        return `NULL AS ${col}`;
+      });
+
+      await client.execute(`PRAGMA foreign_keys=OFF`);
+      let rebuildErr;
+      try {
+        await client.executeMultiple(`
+          BEGIN IMMEDIATE;
+          DROP TABLE IF EXISTS rooms_new;
+          CREATE TABLE rooms_new (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            gharbeti_id INTEGER,
+            owner_id INTEGER,
+            title TEXT NOT NULL,
+            description TEXT,
+            rent REAL NOT NULL,
+            tole_area TEXT NOT NULL,
+            room_type TEXT DEFAULT 'Single Room',
+            amenities TEXT,
+            photos TEXT,
+            status TEXT CHECK(status IN ('Available', 'Rented', 'Pending', 'Under Review')) DEFAULT 'Available',
+            verification_status TEXT DEFAULT 'Pending',
+            availability_status TEXT DEFAULT 'Available',
+            tenant_preference TEXT DEFAULT 'Any',
+            water_type TEXT DEFAULT '24hr Boring',
+            electricity_rate REAL DEFAULT 13.0,
+            latitude REAL,
+            longitude REAL,
+            last_confirmed_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY(gharbeti_id) REFERENCES users(id),
+            FOREIGN KEY(owner_id) REFERENCES users(id)
+          );
+          INSERT INTO rooms_new (${targetCols.join(', ')}) SELECT ${selectExprs.join(', ')} FROM rooms;
+          DROP TABLE rooms;
+          ALTER TABLE rooms_new RENAME TO rooms;
+          COMMIT;
+        `);
         console.log('Rooms table rebuilt with expanded status CHECK constraint.');
+      } catch (e) {
+        rebuildErr = e;
+        try { await client.execute(`ROLLBACK`); } catch (_) {}
+      } finally {
+        try {
+          await client.execute(`PRAGMA foreign_keys=ON`);
+        } catch (fkErr) {
+          if (!rebuildErr) throw fkErr;
+          console.error('Failed to restore foreign_keys after rooms rebuild error:', fkErr);
+        }
       }
-    } catch (e) {
-      console.error('Rooms status migration error:', e);
+      if (rebuildErr) throw rebuildErr;
+    }
+
+    // Safe migration helper: add column only when missing; propagate genuine failures.
+    function isDuplicateColumnError(err) {
+      return Boolean(err && err.message && /duplicate column name/i.test(err.message));
+    }
+    async function addColumnIfMissing(sql) {
+      try { await client.execute(sql); } catch (e) { if (!isDuplicateColumnError(e)) throw e; }
     }
 
     // Run migrations safely
-    try { await client.execute(`ALTER TABLE rooms ADD COLUMN tenant_preference TEXT DEFAULT 'Any'`); } catch (e) {}
-    try { await client.execute(`ALTER TABLE rooms ADD COLUMN water_type TEXT DEFAULT '24hr Boring'`); } catch (e) {}
-    try { await client.execute(`ALTER TABLE rooms ADD COLUMN electricity_rate REAL DEFAULT 13.0`); } catch (e) {}
-    try { await client.execute(`ALTER TABLE rooms ADD COLUMN latitude REAL`); } catch (e) {}
-    try { await client.execute(`ALTER TABLE rooms ADD COLUMN longitude REAL`); } catch (e) {}
-    try { await client.execute(`ALTER TABLE rooms ADD COLUMN last_confirmed_at DATETIME DEFAULT CURRENT_TIMESTAMP`); } catch (e) {}
+    await addColumnIfMissing(`ALTER TABLE rooms ADD COLUMN tenant_preference TEXT DEFAULT 'Any'`);
+    await addColumnIfMissing(`ALTER TABLE rooms ADD COLUMN water_type TEXT DEFAULT '24hr Boring'`);
+    await addColumnIfMissing(`ALTER TABLE rooms ADD COLUMN electricity_rate REAL DEFAULT 13.0`);
+    await addColumnIfMissing(`ALTER TABLE rooms ADD COLUMN latitude REAL`);
+    await addColumnIfMissing(`ALTER TABLE rooms ADD COLUMN longitude REAL`);
+    await addColumnIfMissing(`ALTER TABLE rooms ADD COLUMN last_confirmed_at DATETIME DEFAULT CURRENT_TIMESTAMP`);
 
     // New verification/availability columns (idempotent; old `status` column preserved)
-    try { await client.execute(`ALTER TABLE rooms ADD COLUMN verification_status TEXT DEFAULT 'Pending'`); } catch (e) {}
-    try { await client.execute(`ALTER TABLE rooms ADD COLUMN availability_status TEXT DEFAULT 'Available'`); } catch (e) {}
+    await addColumnIfMissing(`ALTER TABLE rooms ADD COLUMN verification_status TEXT DEFAULT 'Pending'`);
+    await addColumnIfMissing(`ALTER TABLE rooms ADD COLUMN availability_status TEXT DEFAULT 'Available'`);
 
     // Conservative migration: existing records keep ambiguous verification (require admin review).
     // Do NOT auto-mark existing Available listings as Verified.
-    try { await client.execute(`UPDATE rooms SET verification_status = 'Pending' WHERE verification_status IS NULL`); } catch (e) {}
+    await client.execute(`UPDATE rooms SET verification_status = 'Pending' WHERE verification_status IS NULL`);
 
     // Track applied schema migrations so the legacy availability_status backfill runs exactly once.
     // The migration-record check, backfill, and record insert run atomically in a single LibSQL
@@ -212,13 +256,10 @@ async function initDb() {
 
     // Safe migration: add moderation columns to existing room_reports table if missing.
     // An already-existing column is an expected idempotent condition; genuine failures propagate.
-    function isDuplicateColumnError(err) {
-      return Boolean(err && err.message && /duplicate column name/i.test(err.message));
-    }
-    try { await client.execute(`ALTER TABLE room_reports ADD COLUMN status TEXT DEFAULT 'pending'`); } catch (e) { if (!isDuplicateColumnError(e)) throw e; }
-    try { await client.execute(`ALTER TABLE room_reports ADD COLUMN resolved_by INTEGER`); } catch (e) { if (!isDuplicateColumnError(e)) throw e; }
-    try { await client.execute(`ALTER TABLE room_reports ADD COLUMN resolved_at TEXT`); } catch (e) { if (!isDuplicateColumnError(e)) throw e; }
-    try { await client.execute(`ALTER TABLE room_reports ADD COLUMN resolution_note TEXT`); } catch (e) { if (!isDuplicateColumnError(e)) throw e; }
+    await addColumnIfMissing(`ALTER TABLE room_reports ADD COLUMN status TEXT DEFAULT 'pending'`);
+    await addColumnIfMissing(`ALTER TABLE room_reports ADD COLUMN resolved_by INTEGER`);
+    await addColumnIfMissing(`ALTER TABLE room_reports ADD COLUMN resolved_at TEXT`);
+    await addColumnIfMissing(`ALTER TABLE room_reports ADD COLUMN resolution_note TEXT`);
 
     // No automatic demo data seeding.
     // Development-only seeding: call seedDemoData() with SEED_DEMO_DATA=true (NODE_ENV != production).
