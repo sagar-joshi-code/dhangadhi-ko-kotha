@@ -93,11 +93,13 @@ export default function App() {
   const fetchRooms = async () => {
     setLoading(true);
     try {
-      let url = '/api/rooms';
-      if (minRent) url += `&minRent=${minRent}`;
-      if (maxRent) url += `&maxRent=${maxRent}`;
-      if (selectedTole) url += `&tole_area=${encodeURIComponent(selectedTole)}`;
-      if (selectedRoomType) url += `&room_type=${encodeURIComponent(selectedRoomType)}`;
+      const params = new URLSearchParams();
+      if (minRent) params.set('minRent', minRent);
+      if (maxRent) params.set('maxRent', maxRent);
+      if (selectedTole) params.set('tole_area', selectedTole);
+      if (selectedRoomType) params.set('room_type', selectedRoomType);
+      const qs = params.toString().replace(/\+/g, '%20');
+      const url = `/api/rooms${qs ? `?${qs}` : ''}`;
 
       const res = await fetch(`${API_URL}${url}`);
       const text = await res.text();
