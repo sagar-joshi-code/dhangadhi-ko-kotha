@@ -747,6 +747,16 @@ app.use((err, req, res, next) => {
   res.status(500).json({ error: err.message || 'Internal Server Error' });
 });
 
-app.listen(PORT, () => {
-  console.log(`Dhangadhi Ko Kotha backend running on port ${PORT}`);
+db.dbReady.then(() => {
+  // Development-only demo seeding (opt-in: NODE_ENV=development AND SEED_DEMO_DATA=true)
+  if (process.env.NODE_ENV === 'development' && process.env.SEED_DEMO_DATA === 'true') {
+    db.seedDemoData();
+  }
+
+  app.listen(PORT, () => {
+    console.log(`Dhangadhi Ko Kotha backend running on port ${PORT}`);
+  });
+}).catch(err => {
+  console.error('FATAL: Database initialization failed. Server not started.', err.message);
+  process.exit(1);
 });

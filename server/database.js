@@ -174,50 +174,143 @@ async function initDb() {
       UNIQUE(room_id, reporter_key)
     )`);
 
-    // Check seed data
-    const userCountRes = await client.execute("SELECT COUNT(*) as count FROM users");
-    const count = userCountRes.rows[0].count;
-    if (count === 0) {
-      const hashedPassword = await bcrypt.hash('password123', 10);
-      
-      const u1 = await client.execute({
-        sql: `INSERT INTO users (name, email, password, role, phone) VALUES (?, ?, ?, ?, ?)`,
-        args: ['Ram Gharbeti', 'gharbeti@dhangadhi.com', hashedPassword, 'gharbeti', '9848412345']
-      });
-      const gharbetiId = Number(u1.lastInsertRowid);
-
-      await client.execute({
-        sql: `INSERT INTO rooms (gharbeti_id, owner_id, title, description, rent, tole_area, room_type, amenities, photos, status, tenant_preference, water_type, electricity_rate, latitude, longitude, last_confirmed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
-        args: [gharbetiId, gharbetiId, 'Spacious 1RK Flat near Campus Road', 'Peaceful environment, 24/7 water supply, parking space available for bikes. Ideal for students and office staff.', 7500, 'Campus Road', '1RK Flat', 'Water, WiFi, Bike Parking', JSON.stringify(['https://images.unsplash.com/photo-1522708323590-d24dbb6b0267?auto=format&fit=crop&w=800&q=80']), 'Available', 'Student/Bachelor', '24hr Boring', 13.0, 28.6942, 80.5898]
-      });
-
-      await client.execute({
-        sql: `INSERT INTO rooms (gharbeti_id, owner_id, title, description, rent, tole_area, room_type, amenities, photos, status, tenant_preference, water_type, electricity_rate, latitude, longitude, last_confirmed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
-        args: [gharbetiId, gharbetiId, 'Single Room near Traffic Chowk', 'Prime location in the heart of Dhangadhi bazaar. Walking distance to market and bus station.', 5000, 'Traffic Chowk', 'Single Room', 'Electricity, Water', JSON.stringify(['https://images.unsplash.com/photo-1502672260266-1c1ef2d93688?auto=format&fit=crop&w=800&q=80']), 'Available', 'Any', 'Drinking + Boring', 12.0, 28.6915, 80.5784]
-      });
-
-      await client.execute({
-        sql: `INSERT INTO rooms (gharbeti_id, owner_id, title, description, rent, tole_area, room_type, amenities, photos, status, tenant_preference, water_type, electricity_rate, latitude, longitude, last_confirmed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
-        args: [gharbetiId, gharbetiId, 'Furnished 2BHK Flat in Hasanpur', 'Brand new building with modern amenities, attached bathroom, modular kitchen, and inverter backup.', 15000, 'Hasanpur', '2BHK Flat', 'Water, WiFi, Parking, Backup Power', JSON.stringify(['https://images.unsplash.com/photo-1560448204-e02f11c3d0e2?auto=format&fit=crop&w=800&q=80']), 'Available', 'Family', '24hr Boring', 14.0, 28.7010, 80.5950]
-      });
-
-      await client.execute({
-        sql: `INSERT INTO users (name, email, password, role, phone) VALUES (?, ?, ?, ?, ?)`,
-        args: ['Sita BhadaBasne', 'tenant@dhangadhi.com', hashedPassword, 'bhada_basne', '9868987654']
-      });
-
-      await client.execute({
-        sql: `INSERT INTO users (name, email, password, role, phone) VALUES (?, ?, ?, ?, ?)`,
-        args: ['Admin Moderator', 'admin@dhangadhi.com', hashedPassword, 'admin', '9800000000']
-      });
-
-      console.log('Default demo data seeded successfully.');
-    }
+    // No automatic demo data seeding.
+    // Development-only seeding: call seedDemoData() with SEED_DEMO_DATA=true (NODE_ENV != production).
+    // Secure one-time admin bootstrap: call bootstrapAdmin() with ADMIN_EMAIL/ADMIN_PASSWORD env vars (idempotent).
   } catch (err) {
     console.error('Database initialization error:', err);
   }
 }
 
-initDb();
+async function hashPassword(password) {
+  return bcrypt.hash(password, 10);
+}
+
+// Database readiness tracking
+let initDone = false;
+let initFailed = false;
+let initErr = null;
+
+const dbReady = new Promise((resolve, reject) => {
+  initDb()
+    .then(() => {
+      initDone = true;
+      resolve();
+    })
+    .catch(err => {
+      initFailed = true;
+      initErr = err;
+      console.error('Database initialization error:', err);
+      reject(err);
+    });
+});
+
+async function seedDemoData() {
+  await dbReady;
+  if (initFailed) {
+    throw new Error('Demo seeding skipped: database initialization failed.');
+  }
+
+  // Strict development-only seeding: NODE_ENV === 'development' AND SEED_DEMO_DATA === 'true'
+  if (process.env.NODE_ENV !== 'development' || process.env.SEED_DEMO_DATA !== 'true') {
+    return;
+  }
+
+  try {
+    const userCountRes = await client.execute("SELECT COUNT(*) as count FROM users");
+    const count = Number(userCountRes.rows[0].count);
+    if (count > 0) {
+      console.log('Demo seeding skipped: users already exist.');
+      return;
+    }
+
+    const demoPassword = process.env.DEMO_PASSWORD || 'demopassword123';
+    const hashedPassword = await hashPassword(demoPassword);
+
+    const u1 = await client.execute({
+      sql: `INSERT INTO users (name, email, password, role, phone) VALUES (?, ?, ?, ?, ?)`,
+      args: ['Ram Gharbeti', 'gharbeti@dhangadhi.com', hashedPassword, 'gharbeti', '9848412345']
+    });
+    const gharbetiId = Number(u1.lastInsertRowid);
+
+    await client.execute({
+      sql: `INSERT INTO rooms (gharbeti_id, owner_id, title, description, rent, tole_area, room_type, amenities, photos, status, tenant_preference, water_type, electricity_rate, latitude, longitude, last_confirmed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
+      args: [gharbetiId, gharbetiId, 'Spacious 1RK Flat near Campus Road', 'Peaceful environment, 24/7 water supply, parking space available for bikes. Ideal for students and office staff.', 7500, 'Campus Road', '1RK Flat', 'Water, WiFi, Bike Parking', JSON.stringify(['https://images.unsplash.com/photo-1522708323590-d24dbb6b0267?auto=format&fit=crop&w=800&q=80']), 'Available', 'Student/Bachelor', '24hr Boring', 13.0, 28.6942, 80.5898]
+    });
+
+    await client.execute({
+      sql: `INSERT INTO rooms (gharbeti_id, owner_id, title, description, rent, tole_area, room_type, amenities, photos, status, tenant_preference, water_type, electricity_rate, latitude, longitude, last_confirmed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
+      args: [gharbetiId, gharbetiId, 'Single Room near Traffic Chowk', 'Prime location in the heart of Dhangadhi bazaar. Walking distance to market and bus station.', 5000, 'Traffic Chowk', 'Single Room', 'Electricity, Water', JSON.stringify(['https://images.unsplash.com/photo-1502672260266-1c1ef2d93688?auto=format&fit=crop&w=800&q=80']), 'Available', 'Any', 'Drinking + Boring', 12.0, 28.6915, 80.5784]
+    });
+
+    await client.execute({
+      sql: `INSERT INTO rooms (gharbeti_id, owner_id, title, description, rent, tole_area, room_type, amenities, photos, status, tenant_preference, water_type, electricity_rate, latitude, longitude, last_confirmed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
+      args: [gharbetiId, gharbetiId, 'Furnished 2BHK Flat in Hasanpur', 'Brand new building with modern amenities, attached bathroom, modular kitchen, and inverter backup.', 15000, 'Hasanpur', '2BHK Flat', 'Water, WiFi, Parking, Backup Power', JSON.stringify(['https://images.unsplash.com/photo-1560448204-e02f11c3d0e2?auto=format&fit=crop&w=800&q=80']), 'Available', 'Family', '24hr Boring', 14.0, 28.7010, 80.5950]
+    });
+
+    await client.execute({
+      sql: `INSERT INTO users (name, email, password, role, phone) VALUES (?, ?, ?, ?, ?)`,
+      args: ['Sita BhadaBasne', 'tenant@dhangadhi.com', hashedPassword, 'bhada_basne', '9868987654']
+    });
+
+    console.log('Demo data seeded successfully.');
+  } catch (err) {
+    console.error('Demo seeding error:', err.message);
+  }
+}
+
+let bootstrapping = false;
+
+async function bootstrapAdmin() {
+  await dbReady;
+  if (initFailed) {
+    throw new Error('Admin bootstrap skipped: database initialization failed.');
+  }
+
+  const adminEmail = process.env.ADMIN_EMAIL;
+  const adminPassword = process.env.ADMIN_PASSWORD;
+  const adminName = process.env.ADMIN_NAME || 'Administrator';
+
+  if (!adminEmail || !adminPassword) {
+    return;
+  }
+
+  if (bootstrapping) {
+    console.log('Admin bootstrap already in progress; skipping duplicate attempt.');
+    return;
+  }
+  bootstrapping = true;
+
+  try {
+    // Check if an administrator already exists (idempotent; prevents multiple admins)
+    const existingAdmin = await client.execute("SELECT id FROM users WHERE role = 'admin' LIMIT 1");
+    if (existingAdmin.rows && existingAdmin.rows.length > 0) {
+      console.log('Admin bootstrap skipped: administrator account already exists.');
+      return;
+    }
+
+    const cleanEmail = String(adminEmail).trim().toLowerCase();
+
+    // Handle an existing email belonging to a non-admin account explicitly
+    const existingUser = await client.execute("SELECT id, role FROM users WHERE email = ? LIMIT 1", [cleanEmail]);
+    if (existingUser.rows && existingUser.rows.length > 0) {
+      console.log(`Admin bootstrap aborted: email ${cleanEmail} is already registered as a non-admin account.`);
+      return;
+    }
+
+    const hashedPassword = await hashPassword(adminPassword);
+    await client.execute({
+      sql: `INSERT INTO users (name, email, password, role, phone) VALUES (?, ?, ?, ?, ?)`,
+      args: [adminName, cleanEmail, hashedPassword, 'admin', '']
+    });
+    console.log('Administrator account bootstrapped successfully.');
+  } finally {
+    bootstrapping = false;
+  }
+}
 
 module.exports = db;
+module.exports.dbReady = dbReady;
+module.exports.seedDemoData = seedDemoData;
+module.exports.bootstrapAdmin = bootstrapAdmin;
+module.exports.hashPassword = hashPassword;
