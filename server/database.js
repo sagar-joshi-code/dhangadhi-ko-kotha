@@ -163,7 +163,20 @@ async function initDb() {
     // Conservative migration: existing records keep ambiguous verification (require admin review).
     // Do NOT auto-mark existing Available listings as Verified.
     try { await client.execute(`UPDATE rooms SET verification_status = 'Pending' WHERE verification_status IS NULL`); } catch (e) {}
-    try { await client.execute(`UPDATE rooms SET availability_status = CASE WHEN status = 'Rented' THEN 'Rented' ELSE 'Available' END WHERE availability_status IS NULL`); } catch (e) {}
+
+    // Track applied schema migrations so the legacy availability_status backfill runs exactly once.
+    try { await client.execute(`CREATE TABLE IF NOT EXISTS schema_migrations (id INTEGER PRIMARY KEY AUTOINCREMENT, migration TEXT UNIQUE NOT NULL, applied_at DATETIME DEFAULT CURRENT_TIMESTAMP)`); } catch (e) {}
+
+    // One-time legacy availability_status backfill: rooms already marked 'Rented' stay 'Rented'.
+    // Runs only once (tracked in schema_migrations) so later manual availability_status changes are
+    // never overwritten on subsequent server startups.
+    try {
+      const applied = await client.execute(`SELECT 1 FROM schema_migrations WHERE migration = 'availability_status_backfill' LIMIT 1`);
+      if (!applied.rows || applied.rows.length === 0) {
+        await client.execute(`UPDATE rooms SET availability_status = 'Rented' WHERE status = 'Rented' AND (availability_status IS NULL OR availability_status = 'Available')`);
+        await client.execute(`INSERT INTO schema_migrations (migration) VALUES ('availability_status_backfill')`);
+      }
+    } catch (e) {}
 
     await client.execute(`CREATE TABLE IF NOT EXISTS inquiries (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -192,6 +205,7 @@ async function initDb() {
     // Secure one-time admin bootstrap: call bootstrapAdmin() with ADMIN_EMAIL/ADMIN_PASSWORD env vars (idempotent).
   } catch (err) {
     console.error('Database initialization error:', err);
+    throw err;
   }
 }
 
