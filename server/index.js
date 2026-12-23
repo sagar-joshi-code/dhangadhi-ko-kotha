@@ -74,6 +74,31 @@ app.use('/api/auth/login', authLimiter);
 app.use('/api/auth/register', authLimiter);
 app.use('/api/inquiries', inquiriesLimiter);
 
+// Dedicated rate limiter for the reporting endpoint to protect against automated abuse.
+// Keyed by authenticated user ID when available, otherwise by client IP.
+const reportLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: 5, // max 5 reports per window per reporter
+  keyGenerator: (req) => {
+    const authHeader = req.headers['authorization'];
+    const token = authHeader && authHeader.split(' ')[1];
+    if (token) {
+      try {
+        const decoded = jwt.verify(token, JWT_SECRET);
+        return `user:${decoded.id}`;
+      } catch (e) {
+        // Invalid/expired token -> fall back to IP-based limiting
+      }
+    }
+    return `ip:${req.ip}`;
+  },
+  message: { error: 'Too many reports, please try again later.' },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
+app.use('/api/rooms/:id/report', reportLimiter);
+
 // Validation regex helpers
 const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const nepaliPhoneRegex = /^9[78]\d{8}$/;
@@ -318,8 +343,8 @@ app.post('/api/rooms', authenticateToken, (req, res) => {
   );
 });
 
-// Report a room (deduplicated per authenticated user id or client IP)
-app.post('/api/rooms/:id/report', (req, res) => {
+// Report a room (optional auth; dedup per authenticated user id or client IP)
+app.post('/api/rooms/:id/report', async (req, res) => {
   const roomId = Number(req.params.id);
   if (isNaN(roomId)) return res.status(400).json({ error: 'Invalid room ID' });
 
@@ -334,7 +359,20 @@ app.post('/api/rooms/:id/report', (req, res) => {
     return res.status(400).json({ error: 'Invalid report reason' });
   }
 
-  const reporterKey = req.user ? `user:${req.user.id}` : `ip:${req.ip}`;
+  // Optional authentication: identify by user ID when logged in, else by IP.
+  let reporterKey;
+  const authHeader = req.headers['authorization'];
+  const token = authHeader && authHeader.split(' ')[1];
+  if (token) {
+    try {
+      jwt.verify(token, JWT_SECRET, (err, user) => {
+        if (!err && user && user.id) reporterKey = `user:${user.id}`;
+      });
+    } catch (e) {
+      // Invalid token -> fall through to IP-based identifier
+    }
+  }
+  if (!reporterKey) reporterKey = `ip:${req.ip}`;
 
   db.get(`SELECT id FROM rooms WHERE id = ?`, [roomId], (err, room) => {
     if (err) return res.status(500).json({ error: err.message });
@@ -345,26 +383,10 @@ app.post('/api/rooms/:id/report', (req, res) => {
       [roomId, reason, reporterKey],
       function(err) {
         if (err) return res.status(500).json({ error: err.message });
-        db.get(
-          `SELECT COUNT(*) as count FROM room_reports WHERE room_id = ?`,
-          [roomId],
-          (err, row) => {
-            if (err) return res.status(500).json({ error: err.message });
-            const reportCount = Number(row.count);
-            if (reportCount >= 3) {
-              db.run(
-                `UPDATE rooms SET verification_status = 'Under Review' WHERE id = ?`,
-                [roomId],
-                (err) => {
-                  if (err) return res.status(500).json({ error: err.message });
-                  res.json({ message: 'Room reported successfully', verification_status: 'Under Review', reports: reportCount });
-                }
-              );
-            } else {
-              res.json({ message: 'Room reported successfully', reports: reportCount });
-            }
-          }
-        );
+        if (this.changes === 0) {
+          return res.status(409).json({ error: 'You have already reported this listing.' });
+        }
+        res.status(201).json({ message: 'Listing reported successfully', report_id: this.lastID });
       }
     );
   });
@@ -641,6 +663,93 @@ app.patch('/api/admin/rooms/:id/under-review', authenticateToken, (req, res) => 
       res.json({ message: 'Room moved to Under Review', verification_status: 'Under Review' });
     }
   );
+});
+
+// Admin: Retrieve all reports (authenticated administrator only)
+app.get('/api/admin/reports', authenticateToken, (req, res) => {
+  if (req.user.role !== 'admin') {
+    return res.status(403).json({ error: 'Admin access required' });
+  }
+
+  db.all(
+    `SELECT rr.id, rr.room_id, rr.reason, rr.reporter_key, rr.created_at, rr.status,
+            rr.resolved_by, rr.resolved_at, rr.resolution_note,
+            r.title as room_title, r.tole_area
+     FROM room_reports rr
+     JOIN rooms r ON rr.room_id = r.id
+     ORDER BY rr.created_at DESC`,
+    [],
+    (err, rows) => {
+      if (err) return res.status(500).json({ error: err.message });
+      res.json(rows);
+    }
+  );
+});
+
+// Helper: apply a moderation action to a report (authorized admin only)
+function applyReportAction(req, res, reportId, newStatus, resolutionNote) {
+  if (req.user.role !== 'admin') {
+    return res.status(403).json({ error: 'Admin access required' });
+  }
+
+  const id = Number(reportId);
+  if (isNaN(id)) return res.status(400).json({ error: 'Invalid report ID' });
+
+  db.get(`SELECT id, status FROM room_reports WHERE id = ?`, [id], (err, report) => {
+    if (err) return res.status(500).json({ error: err.message });
+    if (!report) return res.status(404).json({ error: 'Report not found' });
+
+    db.run(
+      `UPDATE room_reports
+       SET status = ?, resolved_by = ?, resolved_at = CURRENT_TIMESTAMP, resolution_note = ?
+       WHERE id = ?`,
+      [newStatus, req.user.id, resolutionNote || null, id],
+      function(err) {
+        if (err) return res.status(500).json({ error: err.message });
+        if (this.changes === 0) return res.status(404).json({ error: 'Report not found' });
+        res.json({ message: `Report marked as ${newStatus}`, id, status: newStatus });
+      }
+    );
+  });
+}
+
+// Admin: Review a report
+app.patch('/api/admin/reports/:id/review', authenticateToken, (req, res) => {
+  applyReportAction(req, res, req.params.id, 'reviewed', req.body.note || null);
+});
+
+// Admin: Mark a listing Under Review (from a report)
+app.patch('/api/admin/reports/:id/under-review', authenticateToken, (req, res) => {
+  if (req.user.role !== 'admin') {
+    return res.status(403).json({ error: 'Admin access required' });
+  }
+
+  const reportId = Number(req.params.id);
+  if (isNaN(reportId)) return res.status(400).json({ error: 'Invalid report ID' });
+
+  db.get(`SELECT room_id FROM room_reports WHERE id = ?`, [reportId], (err, report) => {
+    if (err) return res.status(500).json({ error: err.message });
+    if (!report) return res.status(404).json({ error: 'Report not found' });
+
+    db.run(
+      `UPDATE rooms SET verification_status = 'Under Review', status = 'Under Review' WHERE id = ?`,
+      [report.room_id],
+      (err) => {
+        if (err) return res.status(500).json({ error: err.message });
+        applyReportAction(req, res, reportId, 'reviewed', req.body.note || null);
+      }
+    );
+  });
+});
+
+// Admin: Dismiss an invalid report
+app.patch('/api/admin/reports/:id/dismiss', authenticateToken, (req, res) => {
+  applyReportAction(req, res, req.params.id, 'dismissed', req.body.note || null);
+});
+
+// Admin: Resolve a report
+app.patch('/api/admin/reports/:id/resolve', authenticateToken, (req, res) => {
+  applyReportAction(req, res, req.params.id, 'resolved', req.body.note || null);
 });
 
 // Toggle room status (Owner Gharbeti only)

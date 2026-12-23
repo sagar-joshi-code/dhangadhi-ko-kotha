@@ -80,6 +80,14 @@ export default function RoomDetailModal({ room, isOpen, onClose, user, onSendInq
         body: JSON.stringify({ reason: reportReason })
       });
       const data = await res.json();
+      if (res.status === 409) {
+        setReportResult({ type: 'error', message: data.error || 'You have already reported this listing.' });
+        return;
+      }
+      if (res.status === 429) {
+        setReportResult({ type: 'error', message: data.error || 'Too many reports. Please try again later.' });
+        return;
+      }
       if (!res.ok) throw new Error(data.error || 'Report failed');
       setReportResult({ type: 'success', message: data.message || 'Listing reported successfully.' });
       setReportReason('');

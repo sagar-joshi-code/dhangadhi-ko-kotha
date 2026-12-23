@@ -203,8 +203,18 @@ async function initDb() {
       reason TEXT NOT NULL,
       reporter_key TEXT NOT NULL,
       created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      status TEXT DEFAULT 'pending',
+      resolved_by INTEGER,
+      resolved_at TEXT,
+      resolution_note TEXT,
       UNIQUE(room_id, reporter_key)
     )`);
+
+    // Safe migration: add moderation columns to existing room_reports table if missing
+    try { await client.execute(`ALTER TABLE room_reports ADD COLUMN status TEXT DEFAULT 'pending'`); } catch (e) {}
+    try { await client.execute(`ALTER TABLE room_reports ADD COLUMN resolved_by INTEGER`); } catch (e) {}
+    try { await client.execute(`ALTER TABLE room_reports ADD COLUMN resolved_at TEXT`); } catch (e) {}
+    try { await client.execute(`ALTER TABLE room_reports ADD COLUMN resolution_note TEXT`); } catch (e) {}
 
     // No automatic demo data seeding.
     // Development-only seeding: call seedDemoData() with SEED_DEMO_DATA=true (NODE_ENV != production).
