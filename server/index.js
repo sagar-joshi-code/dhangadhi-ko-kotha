@@ -702,10 +702,11 @@ function applyReportAction(req, res, reportId, newStatus, resolutionNote) {
     if (!report) return res.status(404).json({ error: 'Report not found' });
 
     const isTerminal = newStatus === 'resolved' || newStatus === 'dismissed';
+    const resolvedAtExpr = isTerminal ? 'CURRENT_TIMESTAMP' : 'NULL';
 
     db.run(
       `UPDATE room_reports
-       SET status = ?, resolved_by = ?, ${isTerminal ? 'resolved_at = CURRENT_TIMESTAMP,' : ''} resolution_note = ?
+       SET status = ?, resolved_by = ?, resolved_at = ${resolvedAtExpr}, resolution_note = ?
        WHERE id = ?`,
       [newStatus, req.user.id, resolutionNote || null, id],
       function(err) {
@@ -740,7 +741,7 @@ app.patch('/api/admin/reports/:id/under-review', authenticateToken, (req, res) =
       [report.room_id],
       (err) => {
         if (err) return res.status(500).json({ error: err.message });
-        applyReportAction(req, res, reportId, 'reviewed', req.body.note || null);
+        applyReportAction(req, res, reportId, 'under-review', req.body.note || null);
       }
     );
   });
