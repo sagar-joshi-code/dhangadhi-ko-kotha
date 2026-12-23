@@ -24,6 +24,14 @@ export default function RoomDetailModal({ room, isOpen, onClose, user, onSendInq
   const [reporting, setReporting] = useState(false);
   const [reportResult, setReportResult] = useState(null);
 
+  const getToken = () => {
+    try {
+      return localStorage.getItem('dhangadhi_token') || null;
+    } catch (e) {
+      return null;
+    }
+  };
+
   if (!isOpen || !room) return null;
 
   const photos = room.photos && room.photos.length > 0 ? room.photos : ['https://images.unsplash.com/photo-1522708323590-d24dbb6b0267?auto=format&fit=crop&w=800&q=80'];
@@ -74,9 +82,13 @@ export default function RoomDetailModal({ room, isOpen, onClose, user, onSendInq
     setReporting(true);
     setReportResult(null);
     try {
+      const token = getToken();
       const res = await fetch(`${API_URL}/api/rooms/${room.id}/report`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {})
+        },
         body: JSON.stringify({ reason: reportReason })
       });
       const data = await res.json();

@@ -210,11 +210,15 @@ async function initDb() {
       UNIQUE(room_id, reporter_key)
     )`);
 
-    // Safe migration: add moderation columns to existing room_reports table if missing
-    try { await client.execute(`ALTER TABLE room_reports ADD COLUMN status TEXT DEFAULT 'pending'`); } catch (e) {}
-    try { await client.execute(`ALTER TABLE room_reports ADD COLUMN resolved_by INTEGER`); } catch (e) {}
-    try { await client.execute(`ALTER TABLE room_reports ADD COLUMN resolved_at TEXT`); } catch (e) {}
-    try { await client.execute(`ALTER TABLE room_reports ADD COLUMN resolution_note TEXT`); } catch (e) {}
+    // Safe migration: add moderation columns to existing room_reports table if missing.
+    // An already-existing column is an expected idempotent condition; genuine failures propagate.
+    function isDuplicateColumnError(err) {
+      return Boolean(err && err.message && /duplicate column name/i.test(err.message));
+    }
+    try { await client.execute(`ALTER TABLE room_reports ADD COLUMN status TEXT DEFAULT 'pending'`); } catch (e) { if (!isDuplicateColumnError(e)) throw e; }
+    try { await client.execute(`ALTER TABLE room_reports ADD COLUMN resolved_by INTEGER`); } catch (e) { if (!isDuplicateColumnError(e)) throw e; }
+    try { await client.execute(`ALTER TABLE room_reports ADD COLUMN resolved_at TEXT`); } catch (e) { if (!isDuplicateColumnError(e)) throw e; }
+    try { await client.execute(`ALTER TABLE room_reports ADD COLUMN resolution_note TEXT`); } catch (e) { if (!isDuplicateColumnError(e)) throw e; }
 
     // No automatic demo data seeding.
     // Development-only seeding: call seedDemoData() with SEED_DEMO_DATA=true (NODE_ENV != production).

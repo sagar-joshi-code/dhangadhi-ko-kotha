@@ -3,7 +3,7 @@ const cors = require('cors');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const helmet = require('helmet');
-const { rateLimit } = require('express-rate-limit');
+const { rateLimit, ipKeyGenerator } = require('express-rate-limit');
 const cloudinary = require('cloudinary').v2;
 const multer = require('multer');
 require('dotenv').config();
@@ -75,23 +75,26 @@ app.use('/api/auth/register', authLimiter);
 app.use('/api/inquiries', inquiriesLimiter);
 
 // Dedicated rate limiter for the reporting endpoint to protect against automated abuse.
-// Keyed by authenticated user ID when available, otherwise by client IP.
+// Keyed by authenticated user ID when a valid token is present, otherwise by client IP
+// using express-rate-limit's built-in ipKeyGenerator (IPv6-safe subnet normalization).
+function reporterKeyFor(req) {
+  const authHeader = req.headers['authorization'];
+  const token = authHeader && authHeader.split(' ')[1];
+  if (token) {
+    try {
+      const decoded = jwt.verify(token, JWT_SECRET);
+      if (decoded && decoded.id) return `user:${decoded.id}`;
+    } catch (e) {
+      // Invalid/expired token -> fall back to IP-based limiting
+    }
+  }
+  return `ip:${ipKeyGenerator(req.ip)}`;
+}
+
 const reportLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
   max: 5, // max 5 reports per window per reporter
-  keyGenerator: (req) => {
-    const authHeader = req.headers['authorization'];
-    const token = authHeader && authHeader.split(' ')[1];
-    if (token) {
-      try {
-        const decoded = jwt.verify(token, JWT_SECRET);
-        return `user:${decoded.id}`;
-      } catch (e) {
-        // Invalid/expired token -> fall back to IP-based limiting
-      }
-    }
-    return `ip:${req.ip}`;
-  },
+  keyGenerator: reporterKeyFor,
   message: { error: 'Too many reports, please try again later.' },
   standardHeaders: true,
   legacyHeaders: false,
@@ -365,14 +368,13 @@ app.post('/api/rooms/:id/report', async (req, res) => {
   const token = authHeader && authHeader.split(' ')[1];
   if (token) {
     try {
-      jwt.verify(token, JWT_SECRET, (err, user) => {
-        if (!err && user && user.id) reporterKey = `user:${user.id}`;
-      });
+      const decoded = jwt.verify(token, JWT_SECRET);
+      if (decoded && decoded.id) reporterKey = `user:${decoded.id}`;
     } catch (e) {
       // Invalid token -> fall through to IP-based identifier
     }
   }
-  if (!reporterKey) reporterKey = `ip:${req.ip}`;
+  if (!reporterKey) reporterKey = `ip:${ipKeyGenerator(req.ip)}`;
 
   db.get(`SELECT id FROM rooms WHERE id = ?`, [roomId], (err, room) => {
     if (err) return res.status(500).json({ error: err.message });
@@ -699,9 +701,11 @@ function applyReportAction(req, res, reportId, newStatus, resolutionNote) {
     if (err) return res.status(500).json({ error: err.message });
     if (!report) return res.status(404).json({ error: 'Report not found' });
 
+    const isTerminal = newStatus === 'resolved' || newStatus === 'dismissed';
+
     db.run(
       `UPDATE room_reports
-       SET status = ?, resolved_by = ?, resolved_at = CURRENT_TIMESTAMP, resolution_note = ?
+       SET status = ?, resolved_by = ?, ${isTerminal ? 'resolved_at = CURRENT_TIMESTAMP,' : ''} resolution_note = ?
        WHERE id = ?`,
       [newStatus, req.user.id, resolutionNote || null, id],
       function(err) {
