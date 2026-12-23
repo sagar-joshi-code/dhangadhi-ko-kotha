@@ -110,8 +110,13 @@ export default function RoomDetailModal({ room, isOpen, onClose, user, onSendInq
     }
   };
 
-  const cleanPhone = (room.gharbeti_phone || '9848412345').replace(/\D/g, '');
-  const whatsappUrl = `https://wa.me/977${cleanPhone}?text=Hello%20${encodeURIComponent(room.gharbeti_name || 'Gharbeti')},%20I%20saw%20your%20room%20"${encodeURIComponent(room.title)}"%20on%20Dhangadhi%20Ko%20Kotha%20(NPR%20${room.rent}/mo).%20Is%20it%20available?`;
+  const rawLandlordPhone = room.gharbeti_phone ? String(room.gharbeti_phone).trim() : '';
+  const normalizedLandlordPhone = rawLandlordPhone.replace(/^\+977/, '');
+  const hasValidLandlordPhone = /^9[78]\d{8}$/.test(normalizedLandlordPhone);
+  const cleanLandlordPhone = normalizedLandlordPhone.replace(/\D/g, '');
+  const whatsappUrl = hasValidLandlordPhone
+    ? `https://wa.me/977${cleanLandlordPhone}?text=Hello%20${encodeURIComponent(room.gharbeti_name || 'Gharbeti')},%20I%20saw%20your%20room%20"${encodeURIComponent(room.title)}"%20on%20Dhangadhi%20Ko%20Kotha%20(NPR%20${room.rent}/mo).%20Is%20it%20available?`
+    : null;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 overflow-y-auto">
@@ -257,25 +262,33 @@ export default function RoomDetailModal({ room, isOpen, onClose, user, onSendInq
                 </div>
 
                 <div className="space-y-2.5">
-                  {/* Call Button */}
-                  <a
-                    href={`tel:${room.gharbeti_phone || '9848412345'}`}
-                    className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-semibold py-2.5 px-4 rounded-xl text-xs transition-all flex items-center justify-center space-x-2 shadow-sm"
-                  >
-                    <Phone className="w-4 h-4" />
-                    <span>Call Landlord</span>
-                  </a>
+                  {hasValidLandlordPhone ? (
+                    <>
+                      {/* Call Button */}
+                      <a
+                        href={`tel:${cleanLandlordPhone}`}
+                        className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-semibold py-2.5 px-4 rounded-xl text-xs transition-all flex items-center justify-center space-x-2 shadow-sm"
+                      >
+                        <Phone className="w-4 h-4" />
+                        <span>Call Landlord</span>
+                      </a>
 
-                  {/* WhatsApp Button */}
-                  <a
-                    href={whatsappUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="w-full bg-green-500 hover:bg-green-600 text-white font-semibold py-2.5 px-4 rounded-xl text-xs transition-all flex items-center justify-center space-x-2 shadow-sm"
-                  >
-                    <ExternalLink className="w-4 h-4" />
-                    <span>Chat on WhatsApp</span>
-                  </a>
+                      {/* WhatsApp Button */}
+                      <a
+                        href={whatsappUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="w-full bg-green-500 hover:bg-green-600 text-white font-semibold py-2.5 px-4 rounded-xl text-xs transition-all flex items-center justify-center space-x-2 shadow-sm"
+                      >
+                        <ExternalLink className="w-4 h-4" />
+                        <span>Chat on WhatsApp</span>
+                      </a>
+                    </>
+                  ) : (
+                    <div className="bg-blue-50 border border-blue-200 p-3 rounded-xl text-xs text-blue-800 text-center leading-relaxed">
+                      The landlord has not shared a phone number. Please use the <strong>Send Inquiry Message</strong> form below to contact them directly.
+                    </div>
+                  )}
 
                   {/* Safety Notice */}
                   <div className="bg-amber-50 border border-amber-200 p-2.5 rounded-xl">

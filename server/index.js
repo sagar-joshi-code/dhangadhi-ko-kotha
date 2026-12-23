@@ -104,7 +104,7 @@ app.use('/api/rooms/:id/report', reportLimiter);
 
 // Validation regex helpers
 const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const nepaliPhoneRegex = /^9[78]\d{8}$/;
+const nepaliPhoneRegex = /^(\+977)?9[78]\d{8}$/;
 
 // Middleware to authenticate JWT
 function authenticateToken(req, res, next) {
