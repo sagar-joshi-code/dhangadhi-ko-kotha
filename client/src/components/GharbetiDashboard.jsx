@@ -114,7 +114,9 @@ export default function GharbetiDashboard({ user, token }) {
 
   const fetchMyRooms = async () => {
     try {
-      const res = await fetch(`${API_URL}/api/rooms?gharbeti_id=${user.id}`);
+      const res = await fetch(`${API_URL}/api/gharbeti/rooms`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
       const text = await res.text();
       const data = text ? JSON.parse(text) : [];
       setRooms(data);

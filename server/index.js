@@ -179,12 +179,13 @@ app.get('/api/auth/me', authenticateToken, (req, res) => {
   });
 });
 
-// Get all rooms (with filters: minRent, maxRent, tole_area, room_type, status)
+// Get all public rooms (verified, available, fresh listings only for discovery)
+// The gharbeti_id query parameter is ignored on the public endpoint.
 app.get('/api/rooms', (req, res) => {
-  let query = `SELECT r.*, u.name as gharbeti_name, u.phone as gharbeti_phone FROM rooms r JOIN users u ON r.gharbeti_id = u.id WHERE 1=1`;
+  let query = `SELECT r.*, u.name as gharbeti_name, u.phone as gharbeti_phone FROM rooms r JOIN users u ON r.gharbeti_id = u.id WHERE r.verification_status = 'Verified' AND r.availability_status = 'Available' AND r.last_confirmed_at >= datetime('now', '-21 days')`;
   let params = [];
 
-  const { minRent, maxRent, tole_area, room_type, status, gharbeti_id } = req.query;
+  const { minRent, maxRent, tole_area, room_type } = req.query;
 
   if (minRent) {
     query += ` AND r.rent >= ?`;
@@ -202,17 +203,6 @@ app.get('/api/rooms', (req, res) => {
     query += ` AND r.room_type = ?`;
     params.push(String(room_type).trim());
   }
-  if (status) {
-    query += ` AND r.status = ?`;
-    params.push(String(status).trim());
-  }
-  if (gharbeti_id) {
-    query += ` AND r.gharbeti_id = ?`;
-    params.push(Number(gharbeti_id));
-  } else {
-    // Public search: only Verified + Available listings within freshness policy
-    query += ` AND r.verification_status = 'Verified' AND r.availability_status = 'Available' AND r.last_confirmed_at >= datetime('now', '-21 days')`;
-  }
 
   query += ` ORDER BY r.created_at DESC`;
 
@@ -227,14 +217,17 @@ app.get('/api/rooms', (req, res) => {
   });
 });
 
-// Get single room by ID
+// Get single room by ID (public discovery only)
+// Returns 404 for unverified, rented, or expired listings so private rooms cannot be guessed by ID.
+// Never exposes the landlord's email address.
 app.get('/api/rooms/:id', (req, res) => {
   const roomId = Number(req.params.id);
   if (isNaN(roomId)) return res.status(400).json({ error: 'Invalid room ID' });
 
   db.get(
-    `SELECT r.*, u.name as gharbeti_name, u.phone as gharbeti_phone, u.email as gharbeti_email 
-     FROM rooms r JOIN users u ON r.gharbeti_id = u.id WHERE r.id = ?`,
+    `SELECT r.*, u.name as gharbeti_name, u.phone as gharbeti_phone 
+     FROM rooms r JOIN users u ON r.gharbeti_id = u.id 
+     WHERE r.id = ? AND r.verification_status = 'Verified' AND r.availability_status = 'Available' AND r.last_confirmed_at >= datetime('now', '-21 days')`,
     [roomId],
     (err, row) => {
       if (err) return res.status(500).json({ error: err.message });
@@ -246,6 +239,31 @@ app.get('/api/rooms/:id', (req, res) => {
         photos: row.photos ? JSON.parse(row.photos) : []
       };
       res.json(room);
+    }
+  );
+});
+
+// Landlord: Get own listings (authenticated Gharbeti only)
+// Uses the JWT subject (req.user.id); never trusts an arbitrary gharbeti_id query parameter.
+// Returns the authenticated landlord's own listings, including pending and rejected listings.
+app.get('/api/gharbeti/rooms', authenticateToken, (req, res) => {
+  if (req.user.role !== 'gharbeti') {
+    return res.status(403).json({ error: 'Gharbeti access required' });
+  }
+
+  const landlordId = req.user.id;
+
+  db.all(
+    `SELECT r.*, u.name as gharbeti_name, u.phone as gharbeti_phone FROM rooms r JOIN users u ON r.gharbeti_id = u.id WHERE r.gharbeti_id = ? ORDER BY r.created_at DESC`,
+    [landlordId],
+    (err, rows) => {
+      if (err) return res.status(500).json({ error: err.message });
+      const rooms = rows.map(row => ({
+        ...row,
+        amenities: row.amenities ? row.amenities.split(',').map(s => s.trim()) : [],
+        photos: row.photos ? JSON.parse(row.photos) : []
+      }));
+      res.json(rooms);
     }
   );
 });
