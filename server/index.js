@@ -296,6 +296,25 @@ app.get('/api/gharbeti/rooms', authenticateToken, (req, res) => {
   );
 });
 
+function isCoordMissing(value) {
+  return value === undefined || value === null || (typeof value === 'string' && value.trim() === '');
+}
+
+function parseCoordinate(value) {
+  if (isCoordMissing(value)) return { missing: true, value: NaN };
+  if (typeof value === 'string' && value.trim() === '') return { missing: true, value: NaN };
+  const num = typeof value === 'number' ? value : Number(String(value).trim());
+  return { missing: false, value: num };
+}
+
+function isValidLatitude(num) {
+  return Number.isFinite(num) && num >= -90 && num <= 90;
+}
+
+function isValidLongitude(num) {
+  return Number.isFinite(num) && num >= -180 && num <= 180;
+}
+
 // Create room (Gharbeti only)
 app.post('/api/rooms', authenticateToken, (req, res) => {
   if (req.user.role !== 'gharbeti') {
@@ -312,13 +331,15 @@ app.post('/api/rooms', authenticateToken, (req, res) => {
     return res.status(400).json({ error: 'NPR rent must be a number greater than 0' });
   }
 
-  const numLat = latitude !== undefined && latitude !== null && latitude !== '' ? Number(latitude) : NaN;
-  const numLng = longitude !== undefined && longitude !== null && longitude !== '' ? Number(longitude) : NaN;
+  const latParsed = parseCoordinate(latitude);
+  const lngParsed = parseCoordinate(longitude);
 
-  if (isNaN(numLat) || !isFinite(numLat) || numLat < -90 || numLat > 90 ||
-      isNaN(numLng) || !isFinite(numLng) || numLng < -180 || numLng > 180) {
+  if (latParsed.missing || lngParsed.missing || !isValidLatitude(latParsed.value) || !isValidLongitude(lngParsed.value)) {
     return res.status(400).json({ error: 'Valid latitude (-90 to 90) and longitude (-180 to 180) are required' });
   }
+
+  const numLat = latParsed.value;
+  const numLng = lngParsed.value;
 
   const cleanTitle = String(title).trim();
   const cleanDescription = description ? String(description).trim() : '';
@@ -425,18 +446,16 @@ app.put('/api/rooms/:id', authenticateToken, (req, res) => {
     let newLng = room.longitude;
 
     if (latitude !== undefined || longitude !== undefined) {
-      if (latitude === undefined || latitude === null || latitude === '' ||
-          longitude === undefined || longitude === null || longitude === '') {
+      const latParsed = parseCoordinate(latitude);
+      const lngParsed = parseCoordinate(longitude);
+      if (latParsed.missing || lngParsed.missing) {
         return res.status(400).json({ error: 'Both latitude and longitude are required' });
       }
-      const numLat = Number(latitude);
-      const numLng = Number(longitude);
-      if (isNaN(numLat) || !isFinite(numLat) || numLat < -90 || numLat > 90 ||
-          isNaN(numLng) || !isFinite(numLng) || numLng < -180 || numLng > 180) {
+      if (!isValidLatitude(latParsed.value) || !isValidLongitude(lngParsed.value)) {
         return res.status(400).json({ error: 'Valid latitude (-90 to 90) and longitude (-180 to 180) are required' });
       }
-      newLat = numLat;
-      newLng = numLng;
+      newLat = latParsed.value;
+      newLng = lngParsed.value;
     }
 
     const cleanTitle = title !== undefined ? String(title).trim() : room.title;

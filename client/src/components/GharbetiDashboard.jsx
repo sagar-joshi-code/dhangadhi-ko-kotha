@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { API_URL } from '../config';
 import { Plus, Edit, Trash2, CheckCircle, MapPin, MessageSquare, Shield, Home, X, Sparkles, Navigation } from 'lucide-react';
-import { MapContainer, TileLayer, Marker, useMapEvents } from 'react-leaflet';
+import { MapContainer, TileLayer, Marker, useMap, useMapEvents } from 'react-leaflet';
 import L from 'leaflet';
 import markerIcon2x from 'leaflet/dist/images/marker-icon-2x.png';
 import markerIcon from 'leaflet/dist/images/marker-icon.png';
@@ -25,8 +25,30 @@ const AVAILABILITY_STYLES = {
   Rented: 'bg-amber-500 text-white'
 };
 
-function LocationPicker({ latitude, longitude, setLatitude, setLongitude, onUseMyLocation }) {
-  const center = [latitude || 28.6942, longitude || 80.5898];
+function isFiniteCoord(value) {
+  if (value === null || value === undefined || value === '') return false;
+  const n = Number(value);
+  return Number.isFinite(n);
+}
+
+function hasValidCoords(lat, lng) {
+  return isFiniteCoord(lat) && isFiniteCoord(lng);
+}
+
+function RecenterOnGps({ latitude, longitude, recenterNonce }) {
+  const map = useMap();
+
+  useEffect(() => {
+    if (recenterNonce === 0) return;
+    if (!hasValidCoords(latitude, longitude)) return;
+    map.setView([Number(latitude), Number(longitude)], map.getZoom(), { animate: true });
+  }, [recenterNonce, latitude, longitude, map]);
+
+  return null;
+}
+
+function LocationPicker({ latitude, longitude, setLatitude, setLongitude, onUseMyLocation, recenterNonce }) {
+  const center = [28.6942, 80.5898];
 
   function LocationEvents() {
     useMapEvents({
@@ -37,6 +59,8 @@ function LocationPicker({ latitude, longitude, setLatitude, setLongitude, onUseM
     });
     return null;
   }
+
+  const coordsSelected = hasValidCoords(latitude, longitude);
 
   return (
     <div className="space-y-2">
@@ -52,7 +76,7 @@ function LocationPicker({ latitude, longitude, setLatitude, setLongitude, onUseM
             <span>Use My Location (only if you are at the property)</span>
           </button>
           <span className="text-[11px] text-gray-500">
-            {latitude && longitude ? `${Number(latitude).toFixed(4)}, ${Number(longitude).toFixed(4)}` : 'Location not selected'}
+            {coordsSelected ? `${Number(latitude).toFixed(4)}, ${Number(longitude).toFixed(4)}` : 'Location not selected'}
           </span>
         </div>
       </div>
@@ -63,7 +87,8 @@ function LocationPicker({ latitude, longitude, setLatitude, setLongitude, onUseM
             url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
           />
           <LocationEvents />
-          {latitude && longitude && (
+          <RecenterOnGps latitude={latitude} longitude={longitude} recenterNonce={recenterNonce} />
+          {coordsSelected && (
             <Marker position={[Number(latitude), Number(longitude)]} />
           )}
         </MapContainer>
@@ -93,6 +118,8 @@ export default function GharbetiDashboard({ user, token }) {
   const [electricityRate, setElectricityRate] = useState('13');
   const [latitude, setLatitude] = useState(null);
   const [longitude, setLongitude] = useState(null);
+  const [recenterNonce, setRecenterNonce] = useState(0);
+  const [formError, setFormError] = useState('');
 
   const toleOptions = [
     'Campus Road',
@@ -167,16 +194,18 @@ export default function GharbetiDashboard({ user, token }) {
 
   const handleUseMyLocation = () => {
     if (!navigator.geolocation) {
-      alert('Geolocation is not supported by your browser');
+      setFormError('Geolocation is not supported by your browser.');
       return;
     }
     navigator.geolocation.getCurrentPosition(
       (position) => {
         setLatitude(position.coords.latitude);
         setLongitude(position.coords.longitude);
+        setRecenterNonce((n) => n + 1);
+        setFormError('');
       },
       (error) => {
-        alert('Unable to retrieve your location: ' + error.message);
+        setFormError('Unable to retrieve your location: ' + error.message);
       }
     );
   };
@@ -196,6 +225,8 @@ export default function GharbetiDashboard({ user, token }) {
     setElectricityRate('13');
     setLatitude(null);
     setLongitude(null);
+    setRecenterNonce(0);
+    setFormError('');
     setIsModalOpen(true);
   };
 
@@ -212,28 +243,30 @@ export default function GharbetiDashboard({ user, token }) {
     setTenantPreference(room.tenant_preference || 'Any');
     setWaterType(room.water_type || '24hr Boring');
     setElectricityRate(room.electricity_rate !== undefined ? String(room.electricity_rate) : '13');
-    setLatitude(room.latitude !== undefined && room.latitude !== null ? room.latitude : null);
-    setLongitude(room.longitude !== undefined && room.longitude !== null ? room.longitude : null);
+    setLatitude(isFiniteCoord(room.latitude) ? room.latitude : null);
+    setLongitude(isFiniteCoord(room.longitude) ? room.longitude : null);
+    setRecenterNonce(0);
+    setFormError('');
     setIsModalOpen(true);
   };
 
   const handleSubmitRoom = async (e) => {
     e.preventDefault();
-    const latProvided = latitude !== null && latitude !== undefined && latitude !== '';
-    const lngProvided = longitude !== null && longitude !== undefined && longitude !== '';
+    setFormError('');
 
-    if (latProvided !== lngProvided) {
-      throw new Error('Please select both latitude and longitude for the property location.');
+    const latProvided = latitude !== null && latitude !== undefined && String(latitude).trim() !== '';
+    const lngProvided = longitude !== null && longitude !== undefined && String(longitude).trim() !== '';
+
+    if (!latProvided || !lngProvided) {
+      setFormError('Please select a property location on the map (both latitude and longitude are required).');
+      return;
     }
 
-    let latVal = null;
-    let lngVal = null;
-    if (latProvided) {
-      latVal = Number(latitude);
-      lngVal = Number(longitude);
-      if (!isFinite(latVal) || latVal < -90 || latVal > 90 || !isFinite(lngVal) || lngVal < -180 || lngVal > 180) {
-        throw new Error('Invalid property coordinates.');
-      }
+    const latVal = Number(latitude);
+    const lngVal = Number(longitude);
+    if (!Number.isFinite(latVal) || latVal < -90 || latVal > 90 || !Number.isFinite(lngVal) || lngVal < -180 || lngVal > 180) {
+      setFormError('Invalid property coordinates. Please pick a valid location on the map.');
+      return;
     }
 
     const payload = {
@@ -274,7 +307,7 @@ export default function GharbetiDashboard({ user, token }) {
       setIsModalOpen(false);
       fetchMyRooms();
     } catch (err) {
-      alert(err.message);
+      setFormError(err.message || 'Failed to save room');
     }
   };
 
@@ -515,6 +548,11 @@ export default function GharbetiDashboard({ user, token }) {
             </div>
 
             <form onSubmit={handleSubmitRoom} className="p-6 space-y-4 max-h-[80vh] overflow-y-auto">
+              {formError && (
+                <div className="bg-red-50 border border-red-200 text-red-700 px-3 py-2 rounded-xl text-xs font-medium">
+                  {formError}
+                </div>
+              )}
               <div>
                 <label className="block text-xs font-semibold text-gray-700 mb-1">Room Title</label>
                 <input
@@ -640,6 +678,7 @@ export default function GharbetiDashboard({ user, token }) {
                   setLatitude={setLatitude}
                   setLongitude={setLongitude}
                   onUseMyLocation={handleUseMyLocation}
+                  recenterNonce={recenterNonce}
                 />
               </div>
 

@@ -21,6 +21,13 @@ L.Icon.Default.mergeOptions({
   shadowUrl: markerShadow,
 });
 
+function hasValidCoords(lat, lng) {
+  if (lat === null || lat === undefined || lng === null || lng === undefined) return false;
+  const nLat = Number(lat);
+  const nLng = Number(lng);
+  return Number.isFinite(nLat) && Number.isFinite(nLng);
+}
+
 export default function App() {
   const [user, setUser] = useState(null);
   const [token, setToken] = useState(localStorage.getItem('dhangadhi_token') || '');
@@ -343,8 +350,8 @@ export default function App() {
                         attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
                         url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
                       />
-                      {filteredRooms.filter(r => r.latitude && r.longitude).map(room => (
-                        <Marker key={room.id} position={[room.latitude, room.longitude]}>
+                      {filteredRooms.filter(r => hasValidCoords(r.latitude, r.longitude)).map(room => (
+                        <Marker key={room.id} position={[Number(room.latitude), Number(room.longitude)]}>
                           <Popup>
                             <div className="p-1 space-y-2 max-w-xs">
                               {room.photos && room.photos[0] && (

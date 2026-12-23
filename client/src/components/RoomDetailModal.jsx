@@ -14,6 +14,13 @@ L.Icon.Default.mergeOptions({
   shadowUrl: markerShadow,
 });
 
+function hasValidCoords(lat, lng) {
+  if (lat === null || lat === undefined || lng === null || lng === undefined) return false;
+  const nLat = Number(lat);
+  const nLng = Number(lng);
+  return Number.isFinite(nLat) && Number.isFinite(nLng);
+}
+
 export default function RoomDetailModal({ room, isOpen, onClose, user, onSendInquiry }) {
   const [messageText, setMessageText] = useState('');
   const [phoneInput, setPhoneInput] = useState(user?.phone || '');
@@ -221,12 +228,12 @@ export default function RoomDetailModal({ room, isOpen, onClose, user, onSendInq
                 </div>
               )}
 
-              {room.latitude && room.longitude && (
+              {hasValidCoords(room.latitude, room.longitude) && (
                 <div className="space-y-2 pt-2">
                   <div className="flex items-center justify-between">
                     <h4 className="text-sm font-bold text-gray-900">Map Location & Directions</h4>
                     <a
-                      href={`https://www.google.com/maps?q=${room.latitude},${room.longitude}`}
+                      href={`https://www.google.com/maps?q=${Number(room.latitude)},${Number(room.longitude)}`}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="text-xs font-bold text-red-600 hover:underline flex items-center space-x-1"
@@ -236,12 +243,12 @@ export default function RoomDetailModal({ room, isOpen, onClose, user, onSendInq
                     </a>
                   </div>
                   <div className="h-48 rounded-2xl overflow-hidden border border-gray-200 z-0">
-                    <MapContainer center={[room.latitude, room.longitude]} zoom={15} style={{ height: '100%', width: '100%' }}>
+                    <MapContainer center={[Number(room.latitude), Number(room.longitude)]} zoom={15} style={{ height: '100%', width: '100%' }}>
                       <TileLayer
                         attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
                         url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
                       />
-                      <Marker position={[room.latitude, room.longitude]} />
+                      <Marker position={[Number(room.latitude), Number(room.longitude)]} />
                     </MapContainer>
                   </div>
                 </div>
