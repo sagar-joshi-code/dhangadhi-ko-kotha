@@ -28,6 +28,21 @@ export default function RoomDetailModal({ room, isOpen, onClose, user, onSendInq
 
   const photos = room.photos && room.photos.length > 0 ? room.photos : ['https://images.unsplash.com/photo-1522708323590-d24dbb6b0267?auto=format&fit=crop&w=800&q=80'];
 
+  const VERIFICATION_STYLES = {
+    Pending: { label: 'Pending Verification', color: 'bg-amber-500 text-white' },
+    Verified: { label: 'Verified', color: 'bg-emerald-500 text-white' },
+    Rejected: { label: 'Rejected', color: 'bg-red-500 text-white' },
+    'Under Review': { label: 'Under Review', color: 'bg-blue-500 text-white' }
+  };
+  const AVAILABILITY_STYLES = {
+    Available: 'bg-emerald-500 text-white',
+    Rented: 'bg-amber-500 text-white'
+  };
+  const verification = VERIFICATION_STYLES[room.verification_status] || VERIFICATION_STYLES.Pending;
+  const verificationLabel = verification.label;
+  const verificationColor = verification.color;
+  const availabilityColor = AVAILABILITY_STYLES[room.availability_status] || AVAILABILITY_STYLES.Available;
+
   const handleInquirySubmit = async (e) => {
     e.preventDefault();
     if (!user) {
@@ -133,9 +148,15 @@ export default function RoomDetailModal({ room, isOpen, onClose, user, onSendInq
                   </span>
                 </div>
                 <div className="text-right">
-                  <span className="text-xs text-gray-500 block font-medium">Status</span>
-                  <span className={`px-3 py-1 rounded-full text-xs font-bold inline-block mt-1 ${room.status === 'Available' ? 'bg-emerald-500 text-white' : 'bg-amber-500 text-white'}`}>
-                    {room.status === 'Available' ? 'Admin Verified' : room.status}
+                  <span className="text-xs text-gray-500 block font-medium">Verification</span>
+                  <span className={`px-3 py-1 rounded-full text-xs font-bold inline-block mt-1 ${verificationColor}`}>
+                    {verificationLabel}
+                  </span>
+                </div>
+                <div className="text-right mt-1">
+                  <span className="text-xs text-gray-500 block font-medium">Availability</span>
+                  <span className={`px-3 py-1 rounded-full text-xs font-bold inline-block mt-1 ${availabilityColor}`}>
+                    {room.availability_status || 'Available'}
                   </span>
                 </div>
               </div>

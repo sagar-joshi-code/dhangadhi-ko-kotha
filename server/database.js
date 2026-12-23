@@ -90,6 +90,8 @@ async function initDb() {
       amenities TEXT,
       photos TEXT,
       status TEXT CHECK(status IN ('Available', 'Rented', 'Pending', 'Under Review')) DEFAULT 'Available',
+      verification_status TEXT DEFAULT 'Pending',
+      availability_status TEXT DEFAULT 'Available',
       tenant_preference TEXT DEFAULT 'Any',
       water_type TEXT DEFAULT '24hr Boring',
       electricity_rate REAL DEFAULT 13.0,
@@ -124,6 +126,8 @@ async function initDb() {
           amenities TEXT,
           photos TEXT,
           status TEXT CHECK(status IN ('Available', 'Rented', 'Pending', 'Under Review')) DEFAULT 'Available',
+          verification_status TEXT DEFAULT 'Pending',
+          availability_status TEXT DEFAULT 'Available',
           tenant_preference TEXT DEFAULT 'Any',
           water_type TEXT DEFAULT '24hr Boring',
           electricity_rate REAL DEFAULT 13.0,
@@ -151,6 +155,15 @@ async function initDb() {
     try { await client.execute(`ALTER TABLE rooms ADD COLUMN latitude REAL`); } catch (e) {}
     try { await client.execute(`ALTER TABLE rooms ADD COLUMN longitude REAL`); } catch (e) {}
     try { await client.execute(`ALTER TABLE rooms ADD COLUMN last_confirmed_at DATETIME DEFAULT CURRENT_TIMESTAMP`); } catch (e) {}
+
+    // New verification/availability columns (idempotent; old `status` column preserved)
+    try { await client.execute(`ALTER TABLE rooms ADD COLUMN verification_status TEXT DEFAULT 'Pending'`); } catch (e) {}
+    try { await client.execute(`ALTER TABLE rooms ADD COLUMN availability_status TEXT DEFAULT 'Available'`); } catch (e) {}
+
+    // Conservative migration: existing records keep ambiguous verification (require admin review).
+    // Do NOT auto-mark existing Available listings as Verified.
+    try { await client.execute(`UPDATE rooms SET verification_status = 'Pending' WHERE verification_status IS NULL`); } catch (e) {}
+    try { await client.execute(`UPDATE rooms SET availability_status = CASE WHEN status = 'Rented' THEN 'Rented' ELSE 'Available' END WHERE availability_status IS NULL`); } catch (e) {}
 
     await client.execute(`CREATE TABLE IF NOT EXISTS inquiries (
       id INTEGER PRIMARY KEY AUTOINCREMENT,

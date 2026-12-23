@@ -14,6 +14,17 @@ L.Icon.Default.mergeOptions({
   shadowUrl: markerShadow,
 });
 
+const VERIFICATION_STYLES = {
+  Pending: { label: 'Pending Verification', color: 'bg-amber-500 text-white' },
+  Verified: { label: 'Verified', color: 'bg-emerald-500 text-white' },
+  Rejected: { label: 'Rejected', color: 'bg-red-500 text-white' },
+  'Under Review': { label: 'Under Review', color: 'bg-blue-500 text-white' }
+};
+const AVAILABILITY_STYLES = {
+  Available: 'bg-emerald-500 text-white',
+  Rented: 'bg-amber-500 text-white'
+};
+
 function LocationPicker({ latitude, longitude, setLatitude, setLongitude, onUseMyLocation }) {
   const center = [latitude || 28.6942, longitude || 80.5898];
 
@@ -76,7 +87,7 @@ export default function GharbetiDashboard({ user, token }) {
   const [roomType, setRoomType] = useState('Single Room');
   const [amenities, setAmenities] = useState('Water, WiFi, Bike Parking');
   const [photoUrl, setPhotoUrl] = useState('');
-  const [status, setStatus] = useState('Available');
+  const [availabilityStatus, setAvailabilityStatus] = useState('Available');
   const [tenantPreference, setTenantPreference] = useState('Any');
   const [waterType, setWaterType] = useState('24hr Boring');
   const [electricityRate, setElectricityRate] = useState('13');
@@ -177,7 +188,7 @@ export default function GharbetiDashboard({ user, token }) {
     setRoomType('Single Room');
     setAmenities('Water, WiFi, Bike Parking');
     setPhotoUrl('https://images.unsplash.com/photo-1522708323590-d24dbb6b0267?auto=format&fit=crop&w=800&q=80');
-    setStatus('Available');
+    setAvailabilityStatus('Available');
     setTenantPreference('Any');
     setWaterType('24hr Boring');
     setElectricityRate('13');
@@ -195,7 +206,7 @@ export default function GharbetiDashboard({ user, token }) {
     setRoomType(room.room_type || 'Single Room');
     setAmenities(room.amenities ? room.amenities.join(', ') : '');
     setPhotoUrl(room.photos && room.photos.length > 0 ? room.photos[0] : '');
-    setStatus(room.status);
+    setAvailabilityStatus(room.availability_status || 'Available');
     setTenantPreference(room.tenant_preference || 'Any');
     setWaterType(room.water_type || '24hr Boring');
     setElectricityRate(room.electricity_rate !== undefined ? String(room.electricity_rate) : '13');
@@ -214,7 +225,7 @@ export default function GharbetiDashboard({ user, token }) {
       room_type: roomType,
       amenities: amenities.split(',').map(s => s.trim()).filter(Boolean),
       photos: [photoUrl || 'https://images.unsplash.com/photo-1522708323590-d24dbb6b0267?auto=format&fit=crop&w=800&q=80'],
-      status,
+      availability_status: availabilityStatus,
       tenant_preference: tenantPreference,
       water_type: waterType,
       electricity_rate: Number(electricityRate),
@@ -265,7 +276,7 @@ export default function GharbetiDashboard({ user, token }) {
   };
 
   const handleToggleStatus = async (room) => {
-    const newStatus = room.status === 'Available' ? 'Rented' : 'Available';
+    const newAvailability = room.availability_status === 'Available' ? 'Rented' : 'Available';
     try {
       const res = await fetch(`${API_URL}/api/rooms/${room.id}`, {
         method: 'PUT',
@@ -273,7 +284,7 @@ export default function GharbetiDashboard({ user, token }) {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`
         },
-        body: JSON.stringify({ status: newStatus })
+        body: JSON.stringify({ availability_status: newAvailability })
       });
       const text = await res.text();
       const data = text ? JSON.parse(text) : {};
@@ -365,13 +376,16 @@ export default function GharbetiDashboard({ user, token }) {
                         alt={room.title}
                         className="w-full h-full object-cover"
                       />
-                      <div className="absolute top-3 left-3">
+                      <div className="absolute top-3 left-3 flex flex-col gap-1">
                         <button
                           onClick={() => handleToggleStatus(room)}
-                          className={`px-3 py-1 rounded-full text-xs font-bold shadow-sm transition-transform active:scale-95 ${room.status === 'Available' ? 'bg-emerald-500 text-white hover:bg-emerald-600' : 'bg-amber-500 text-white hover:bg-amber-600'}`}
+                          className={`px-3 py-1 rounded-full text-xs font-bold shadow-sm transition-transform active:scale-95 ${AVAILABILITY_STYLES[room.availability_status] || AVAILABILITY_STYLES.Available}`}
                         >
-                          {room.status} (Click to toggle)
+                          {room.availability_status || 'Available'} (Click to toggle)
                         </button>
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${VERIFICATION_STYLES[room.verification_status]?.color || 'bg-gray-400 text-white'}`}>
+                          {VERIFICATION_STYLES[room.verification_status]?.label || 'Pending Verification'}
+                        </span>
                       </div>
                     </div>
                     <div className="p-5">
@@ -537,10 +551,10 @@ export default function GharbetiDashboard({ user, token }) {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-gray-700 mb-1">Status</label>
+                  <label className="block text-xs font-semibold text-gray-700 mb-1">Availability</label>
                   <select
-                    value={status}
-                    onChange={(e) => setStatus(e.target.value)}
+                    value={availabilityStatus}
+                    onChange={(e) => setAvailabilityStatus(e.target.value)}
                     className="w-full p-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-red-500"
                   >
                     <option value="Available">Available</option>

@@ -210,7 +210,8 @@ app.get('/api/rooms', (req, res) => {
     query += ` AND r.gharbeti_id = ?`;
     params.push(Number(gharbeti_id));
   } else {
-    query += ` AND (r.status != 'Available' OR r.last_confirmed_at >= datetime('now', '-21 days'))`;
+    // Public search: only Verified + Available listings within freshness policy
+    query += ` AND r.verification_status = 'Verified' AND r.availability_status = 'Available' AND r.last_confirmed_at >= datetime('now', '-21 days')`;
   }
 
   query += ` ORDER BY r.created_at DESC`;
@@ -279,7 +280,7 @@ app.post('/api/rooms', authenticateToken, (req, res) => {
   const cleanDescription = description ? String(description).trim() : '';
   const cleanTole = String(tole_area).trim();
   const cleanRoomType = room_type ? String(room_type).trim() : 'Single Room';
-  const cleanStatus = req.user.role === 'admin' && status && ['Available', 'Rented', 'Pending', 'Under Review'].includes(status) ? status : 'Pending';
+  const cleanStatus = 'Pending'; // legacy column; new listings start Pending (not self-approvable)
 
   const cleanTenantPref = tenant_preference && ['Any', 'Student/Bachelor', 'Family'].includes(tenant_preference) ? tenant_preference : 'Any';
   const cleanWaterType = water_type && ['24hr Boring', 'Drinking + Boring', 'Scheduled'].includes(water_type) ? water_type : '24hr Boring';
@@ -290,8 +291,8 @@ app.post('/api/rooms', authenticateToken, (req, res) => {
   const photosJson = JSON.stringify(photosArray);
 
   db.run(
-    `INSERT INTO rooms (gharbeti_id, owner_id, title, description, rent, tole_area, room_type, amenities, photos, status, tenant_preference, water_type, electricity_rate, latitude, longitude, last_confirmed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
-    [req.user.id, req.user.id, cleanTitle, cleanDescription, numRent, cleanTole, cleanRoomType, amenitiesStr, photosJson, cleanStatus, cleanTenantPref, cleanWaterType, numElectricity, numLat, numLng],
+    `INSERT INTO rooms (gharbeti_id, owner_id, title, description, rent, tole_area, room_type, amenities, photos, status, verification_status, availability_status, tenant_preference, water_type, electricity_rate, latitude, longitude, last_confirmed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
+    [req.user.id, req.user.id, cleanTitle, cleanDescription, numRent, cleanTole, cleanRoomType, amenitiesStr, photosJson, cleanStatus, 'Pending', 'Available', cleanTenantPref, cleanWaterType, numElectricity, numLat, numLng],
     function(err) {
       if (err) return res.status(500).json({ error: err.message });
       res.status(201).json({ id: this.lastID, message: 'Room created successfully' });
@@ -334,11 +335,11 @@ app.post('/api/rooms/:id/report', (req, res) => {
             const reportCount = Number(row.count);
             if (reportCount >= 3) {
               db.run(
-                `UPDATE rooms SET status = 'Under Review' WHERE id = ?`,
+                `UPDATE rooms SET verification_status = 'Under Review' WHERE id = ?`,
                 [roomId],
                 (err) => {
                   if (err) return res.status(500).json({ error: err.message });
-                  res.json({ message: 'Room reported successfully', status: 'Under Review', reports: reportCount });
+                  res.json({ message: 'Room reported successfully', verification_status: 'Under Review', reports: reportCount });
                 }
               );
             } else {
@@ -369,7 +370,7 @@ app.put('/api/rooms/:id', authenticateToken, (req, res) => {
       return res.status(403).json({ error: 'Unauthorized: owner_id mismatch' });
     }
 
-    const { title, description, rent, tole_area, room_type, amenities, photos, status, tenant_preference, water_type, electricity_rate, latitude, longitude } = req.body;
+    const { title, description, rent, tole_area, room_type, amenities, photos, status, availability_status, tenant_preference, water_type, electricity_rate, latitude, longitude } = req.body;
     
     let newRent = room.rent;
     if (rent !== undefined) {
@@ -410,7 +411,15 @@ app.put('/api/rooms/:id', authenticateToken, (req, res) => {
     const cleanDescription = description !== undefined ? String(description).trim() : room.description;
     const cleanTole = tole_area !== undefined ? String(tole_area).trim() : room.tole_area;
     const cleanRoomType = room_type !== undefined ? String(room_type).trim() : room.room_type;
-    const cleanStatus = status !== undefined && ['Available', 'Rented'].includes(status) ? status : room.status;
+    const cleanStatus = status !== undefined && ['Available', 'Rented', 'Pending', 'Under Review'].includes(status) ? status : room.status;
+
+    // Only a verified owner may change availability_status; never change verification_status here.
+    let newAvailability = room.availability_status;
+    if (availability_status !== undefined && ['Available', 'Rented'].includes(availability_status)) {
+      if (room.verification_status === 'Verified') {
+        newAvailability = availability_status;
+      }
+    }
 
     const cleanTenantPref = tenant_preference !== undefined && ['Any', 'Student/Bachelor', 'Family'].includes(tenant_preference) ? tenant_preference : room.tenant_preference;
     const cleanWaterType = water_type !== undefined && ['24hr Boring', 'Drinking + Boring', 'Scheduled'].includes(water_type) ? water_type : room.water_type;
@@ -423,7 +432,7 @@ app.put('/api/rooms/:id', authenticateToken, (req, res) => {
     const photosJson = photos !== undefined ? JSON.stringify(Array.isArray(photos) ? photos.map(p => String(p).trim()) : [photos]) : room.photos;
 
     db.run(
-      `UPDATE rooms SET title = ?, description = ?, rent = ?, tole_area = ?, room_type = ?, amenities = ?, photos = ?, status = ?, tenant_preference = ?, water_type = ?, electricity_rate = ?, latitude = ?, longitude = ? WHERE id = ?`,
+      `UPDATE rooms SET title = ?, description = ?, rent = ?, tole_area = ?, room_type = ?, amenities = ?, photos = ?, status = ?, verification_status = ?, availability_status = ?, tenant_preference = ?, water_type = ?, electricity_rate = ?, latitude = ?, longitude = ? WHERE id = ?`,
       [
         cleanTitle,
         cleanDescription,
@@ -433,6 +442,8 @@ app.put('/api/rooms/:id', authenticateToken, (req, res) => {
         amenitiesStr,
         photosJson,
         cleanStatus,
+        room.verification_status,
+        newAvailability,
         cleanTenantPref,
         cleanWaterType,
         numElectricity,
@@ -495,7 +506,7 @@ app.post('/api/rooms/:id/refresh', authenticateToken, (req, res) => {
     }
 
     db.run(
-      `UPDATE rooms SET last_confirmed_at = CURRENT_TIMESTAMP, status = 'Available' WHERE id = ?`,
+      `UPDATE rooms SET last_confirmed_at = CURRENT_TIMESTAMP WHERE id = ?`,
       [roomId],
       (err) => {
         if (err) return res.status(500).json({ error: err.message });
@@ -523,7 +534,7 @@ app.put('/api/rooms/:id/refresh', authenticateToken, (req, res) => {
     }
 
     db.run(
-      `UPDATE rooms SET last_confirmed_at = CURRENT_TIMESTAMP, status = 'Available' WHERE id = ?`,
+      `UPDATE rooms SET last_confirmed_at = CURRENT_TIMESTAMP WHERE id = ?`,
       [roomId],
       (err) => {
         if (err) return res.status(500).json({ error: err.message });
@@ -564,12 +575,52 @@ app.patch('/api/admin/rooms/:id/approve', authenticateToken, (req, res) => {
   if (isNaN(roomId)) return res.status(400).json({ error: 'Invalid room ID' });
 
   db.run(
-    `UPDATE rooms SET status = 'Available', last_confirmed_at = CURRENT_TIMESTAMP WHERE id = ?`,
+    `UPDATE rooms SET verification_status = 'Verified', availability_status = 'Available', status = 'Available', last_confirmed_at = CURRENT_TIMESTAMP WHERE id = ?`,
     [roomId],
     function(err) {
       if (err) return res.status(500).json({ error: err.message });
       if (this.changes === 0) return res.status(404).json({ error: 'Room not found' });
-      res.json({ message: 'Room approved successfully', status: 'Available' });
+      res.json({ message: 'Room approved successfully', verification_status: 'Verified', availability_status: 'Available' });
+    }
+  );
+});
+
+// Admin: Reject a room
+app.patch('/api/admin/rooms/:id/reject', authenticateToken, (req, res) => {
+  if (req.user.role !== 'admin') {
+    return res.status(403).json({ error: 'Admin access required' });
+  }
+
+  const roomId = Number(req.params.id);
+  if (isNaN(roomId)) return res.status(400).json({ error: 'Invalid room ID' });
+
+  db.run(
+    `UPDATE rooms SET verification_status = 'Rejected', availability_status = 'Available' WHERE id = ?`,
+    [roomId],
+    function(err) {
+      if (err) return res.status(500).json({ error: err.message });
+      if (this.changes === 0) return res.status(404).json({ error: 'Room not found' });
+      res.json({ message: 'Room rejected successfully', verification_status: 'Rejected' });
+    }
+  );
+});
+
+// Admin: Move a room to Under Review
+app.patch('/api/admin/rooms/:id/under-review', authenticateToken, (req, res) => {
+  if (req.user.role !== 'admin') {
+    return res.status(403).json({ error: 'Admin access required' });
+  }
+
+  const roomId = Number(req.params.id);
+  if (isNaN(roomId)) return res.status(400).json({ error: 'Invalid room ID' });
+
+  db.run(
+    `UPDATE rooms SET verification_status = 'Under Review', status = 'Under Review' WHERE id = ?`,
+    [roomId],
+    function(err) {
+      if (err) return res.status(500).json({ error: err.message });
+      if (this.changes === 0) return res.status(404).json({ error: 'Room not found' });
+      res.json({ message: 'Room moved to Under Review', verification_status: 'Under Review' });
     }
   );
 });
@@ -593,16 +644,21 @@ app.patch('/api/rooms/:id/status', authenticateToken, (req, res) => {
     }
 
     const { status } = req.body;
-    const newStatus = status !== undefined && ['Available', 'Rented'].includes(status)
-      ? status
-      : (room.status === 'Available' ? 'Rented' : 'Available');
+    // Only a verified owner may toggle availability between Available and Rented.
+    let newStatus = room.status;
+    if (room.verification_status === 'Verified') {
+      newStatus = status !== undefined && ['Available', 'Rented'].includes(status)
+        ? status
+        : (room.status === 'Available' ? 'Rented' : 'Available');
+    }
+    const newAvailability = newStatus === 'Rented' ? 'Rented' : 'Available';
 
     db.run(
-      `UPDATE rooms SET status = ? WHERE id = ?`,
-      [newStatus, roomId],
+      `UPDATE rooms SET status = ?, availability_status = ? WHERE id = ?`,
+      [newStatus, newAvailability, roomId],
       (err) => {
         if (err) return res.status(500).json({ error: err.message });
-        res.json({ message: 'Room status updated successfully', status: newStatus });
+        res.json({ message: 'Room status updated successfully', status: newStatus, availability_status: newAvailability });
       }
     );
   });
@@ -626,16 +682,20 @@ app.put('/api/rooms/:id/status', authenticateToken, (req, res) => {
     }
 
     const { status } = req.body;
-    const newStatus = status !== undefined && ['Available', 'Rented'].includes(status)
-      ? status
-      : (room.status === 'Available' ? 'Rented' : 'Available');
+    let newStatus = room.status;
+    if (room.verification_status === 'Verified') {
+      newStatus = status !== undefined && ['Available', 'Rented'].includes(status)
+        ? status
+        : (room.status === 'Available' ? 'Rented' : 'Available');
+    }
+    const newAvailability = newStatus === 'Rented' ? 'Rented' : 'Available';
 
     db.run(
-      `UPDATE rooms SET status = ? WHERE id = ?`,
-      [newStatus, roomId],
+      `UPDATE rooms SET status = ?, availability_status = ? WHERE id = ?`,
+      [newStatus, newAvailability, roomId],
       (err) => {
         if (err) return res.status(500).json({ error: err.message });
-        res.json({ message: 'Room status updated successfully', status: newStatus });
+        res.json({ message: 'Room status updated successfully', status: newStatus, availability_status: newAvailability });
       }
     );
   });

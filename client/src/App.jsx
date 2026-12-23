@@ -83,7 +83,7 @@ export default function App() {
   const fetchRooms = async () => {
     setLoading(true);
     try {
-      let url = '/api/rooms?status=Available';
+      let url = '/api/rooms';
       if (minRent) url += `&minRent=${minRent}`;
       if (maxRent) url += `&maxRent=${maxRent}`;
       if (selectedTole) url += `&tole_area=${encodeURIComponent(selectedTole)}`;

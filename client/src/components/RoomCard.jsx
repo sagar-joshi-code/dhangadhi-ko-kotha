@@ -1,8 +1,22 @@
 import React from 'react';
 import { MapPin, Home, CheckCircle, Clock } from 'lucide-react';
 
+const VERIFICATION_STYLES = {
+  Pending: { label: 'Pending Verification', color: 'bg-amber-500 text-white' },
+  Verified: { label: 'Verified', color: 'bg-emerald-500 text-white' },
+  Rejected: { label: 'Rejected', color: 'bg-red-500 text-white' },
+  'Under Review': { label: 'Under Review', color: 'bg-blue-500 text-white' }
+};
+
+const AVAILABILITY_STYLES = {
+  Available: 'bg-emerald-500 text-white',
+  Rented: 'bg-amber-500 text-white'
+};
+
 export default function RoomCard({ room, onSelectRoom }) {
   const photo = room.photos && room.photos.length > 0 ? room.photos[0] : 'https://images.unsplash.com/photo-1522708323590-d24dbb6b0267?auto=format&fit=crop&w=800&q=80';
+  const verification = VERIFICATION_STYLES[room.verification_status] || VERIFICATION_STYLES.Pending;
+  const availabilityColor = AVAILABILITY_STYLES[room.availability_status] || AVAILABILITY_STYLES.Available;
 
   return (
     <div className="bg-white rounded-2xl shadow-sm hover:shadow-lg transition-all duration-300 border border-gray-100 overflow-hidden flex flex-col group">
@@ -13,12 +27,17 @@ export default function RoomCard({ room, onSelectRoom }) {
           className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
         />
         <div className="absolute top-3 left-3">
-          <span className={`px-3 py-1 rounded-full text-xs font-bold shadow-sm ${room.status === 'Available' ? 'bg-emerald-500 text-white' : 'bg-amber-500 text-white'}`}>
-            {room.status}
+          <span className={`px-3 py-1 rounded-full text-xs font-bold shadow-sm ${verification.color}`}>
+            {verification.label}
           </span>
         </div>
         <div className="absolute top-3 right-3 bg-black/60 backdrop-blur-md text-white px-3 py-1 rounded-full text-xs font-semibold">
           {room.room_type || 'Single Room'}
+        </div>
+        <div className="absolute bottom-3 left-3">
+          <span className={`px-2.5 py-0.5 rounded-full text-xs font-bold shadow-sm ${availabilityColor}`}>
+            {room.availability_status || 'Available'}
+          </span>
         </div>
       </div>
 
