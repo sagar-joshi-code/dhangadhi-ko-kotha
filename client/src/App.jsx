@@ -23,9 +23,11 @@ L.Icon.Default.mergeOptions({
 
 function hasValidCoords(lat, lng) {
   if (lat === null || lat === undefined || lng === null || lng === undefined) return false;
+  if (typeof lat === 'string' && lat.trim() === '') return false;
+  if (typeof lng === 'string' && lng.trim() === '') return false;
   const nLat = Number(lat);
   const nLng = Number(lng);
-  return Number.isFinite(nLat) && Number.isFinite(nLng);
+  return Number.isFinite(nLat) && Number.isFinite(nLng) && nLat >= -90 && nLat <= 90 && nLng >= -180 && nLng <= 180;
 }
 
 export default function App() {

@@ -26,7 +26,8 @@ const AVAILABILITY_STYLES = {
 };
 
 function isFiniteCoord(value) {
-  if (value === null || value === undefined || value === '') return false;
+  if (value === null || value === undefined) return false;
+  if (typeof value === 'string' && value.trim() === '') return false;
   const n = Number(value);
   return Number.isFinite(n);
 }
