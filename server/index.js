@@ -888,19 +888,26 @@ app.post('/api/inquiries', authenticateToken, (req, res) => {
     return res.status(400).json({ error: 'Please enter a valid Nepali mobile number (98XXXXXXXX, 97XXXXXXXX, or with the +977 country code)' });
   }
 
-  db.get(`SELECT * FROM rooms WHERE id = ?`, [cleanRoomId], (err, room) => {
-    if (err) return res.status(500).json({ error: err.message });
-    if (!room) return res.status(404).json({ error: 'Room not found' });
-
-    db.run(
-      `INSERT INTO inquiries (room_id, sender_id, recipient_id, message, phone) VALUES (?, ?, ?, ?, ?)`,
-      [cleanRoomId, req.user.id, room.gharbeti_id, cleanMessage, cleanPhone],
-      function(err) {
-        if (err) return res.status(500).json({ error: err.message });
-        res.status(201).json({ id: this.lastID, message: 'Inquiry sent successfully' });
+  db.get(
+    `SELECT *, (verification_status = 'Verified' AND availability_status = 'Available' AND last_confirmed_at >= datetime('now', '-21 days')) AS is_publicly_eligible FROM rooms WHERE id = ?`,
+    [cleanRoomId],
+    (err, room) => {
+      if (err) return res.status(500).json({ error: err.message });
+      if (!room) return res.status(404).json({ error: 'Room not found' });
+      if (!room.is_publicly_eligible) {
+        return res.status(403).json({ error: 'This room is not currently available for inquiries' });
       }
-    );
-  });
+
+      db.run(
+        `INSERT INTO inquiries (room_id, sender_id, recipient_id, message, phone) VALUES (?, ?, ?, ?, ?)`,
+        [cleanRoomId, req.user.id, room.gharbeti_id, cleanMessage, cleanPhone],
+        function(err) {
+          if (err) return res.status(500).json({ error: err.message });
+          res.status(201).json({ id: this.lastID, message: 'Inquiry sent successfully' });
+        }
+      );
+    }
+  );
 });
 
 // Upload image to Cloudinary
