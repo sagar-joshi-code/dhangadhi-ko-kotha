@@ -1,0 +1,238 @@
+﻿const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+function loadApp() {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dkktest-'));
+  const dbPath = path.join(tmpDir, 'test.sqlite');
+  process.env.NODE_ENV = 'test';
+  process.env.JWT_SECRET = 'test-secret';
+  process.env.TURSO_DATABASE_URL = `file:${dbPath}`;
+  process.env.CLIENT_URL = 'http://localhost:3000';
+
+  // fresh modules per load
+  for (const k of Object.keys(require.cache)) {
+    if (k.includes(`${path.sep}server${path.sep}index.js`) || k.includes(`${path.sep}server${path.sep}database.js`)) {
+      delete require.cache[k];
+    }
+  }
+  const app = require('./index');
+  const db = require('./database');
+  return { app, db, tmpDir, dbPath };
+}
+
+async function startServer(app) {
+  return new Promise((resolve) => {
+    const server = app.listen(0, () => {
+      const { port } = server.address();
+      resolve({ server, baseUrl: `http://127.0.0.1:${port}` });
+    });
+  });
+}
+
+async function request(baseUrl, route, options = {}) {
+  const res = await fetch(`${baseUrl}${route}`, {
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...(options.headers || {})
+    }
+  });
+  const text = await res.text();
+  let data;
+  try { data = text ? JSON.parse(text) : null; } catch { data = text; }
+  return { res, data };
+}
+
+async function register(baseUrl, payload) {
+  return request(baseUrl, '/api/auth/register', { method: 'POST', body: JSON.stringify(payload) });
+}
+async function login(baseUrl, payload) {
+  return request(baseUrl, '/api/auth/login', { method: 'POST', body: JSON.stringify(payload) });
+}
+
+async function createRoomAsLandlord(baseUrl, overrides = {}) {
+  const reg = await register(baseUrl, {
+    name: 'Landlord One',
+    email: `landlord${Math.random()}@example.com`,
+    password: 'password123',
+    role: 'gharbeti',
+    phone: '9848412345'
+  });
+  assert.equal(reg.res.status, 201);
+  const token = reg.data.token;
+  const roomPayload = {
+    title: 'Test Room',
+    description: 'Nice room',
+    rent: 5000,
+    tole_area: 'Campus Road',
+    room_type: 'Single Room',
+    amenities: ['Water'],
+    photos: [],
+    latitude: 28.6942,
+    longitude: 80.5898,
+    ...overrides
+  };
+  const create = await request(baseUrl, '/api/rooms', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+    body: JSON.stringify(roomPayload)
+  });
+  return { token, create, landlord: reg.data.user };
+}
+
+test('backend API behaviors', async (t) => {
+  const { app, db, tmpDir } = loadApp();
+  await db.dbReady;
+  const { server, baseUrl } = await startServer(app);
+
+  t.after(async () => {
+    await new Promise((resolve) => server.close(resolve));
+    // best-effort cleanup of temp sqlite files
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+  });
+
+  await t.test('auth validation: rejects invalid email and short password on register', async () => {
+    const badEmail = await register(baseUrl, { name: 'A', email: 'bad', password: 'password123', role: 'bhada_basne' });
+    assert.equal(badEmail.res.status, 400);
+    assert.match(badEmail.data.error, /Invalid email/i);
+
+    const shortPw = await register(baseUrl, { name: 'A', email: 'a@example.com', password: 'short', role: 'bhada_basne' });
+    assert.equal(shortPw.res.status, 400);
+    assert.match(shortPw.data.error, /at least 8/i);
+  });
+
+  await t.test('registration roles: accepts tenant/landlord and rejects admin role', async () => {
+    const tenant = await register(baseUrl, { name: 'Tenant', email: 'tenant@example.com', password: 'password123', role: 'bhada_basne' });
+    assert.equal(tenant.res.status, 201);
+    assert.equal(tenant.data.user.role, 'bhada_basne');
+
+    const landlord = await register(baseUrl, { name: 'Landlord', email: 'gharbeti@example.com', password: 'password123', role: 'gharbeti' });
+    assert.equal(landlord.res.status, 201);
+    assert.equal(landlord.data.user.role, 'gharbeti');
+
+    const admin = await register(baseUrl, { name: 'Admin', email: 'admin@example.com', password: 'password123', role: 'admin' });
+    assert.equal(admin.res.status, 400);
+    assert.match(admin.data.error, /Invalid role/i);
+  });
+
+  await t.test('room creation validation and authz: rejects bad coords and non-landlord', async () => {
+    const landlordReg = await register(baseUrl, { name: 'L2', email: 'l2@example.com', password: 'password123', role: 'gharbeti' });
+    const landlordToken = landlordReg.data.token;
+
+    const badCoords = await request(baseUrl, '/api/rooms', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${landlordToken}` },
+      body: JSON.stringify({ title: 'R', rent: 1000, tole_area: 'Hasanpur', latitude: 200, longitude: 80 })
+    });
+    assert.equal(badCoords.res.status, 400);
+    assert.match(badCoords.data.error, /latitude|longitude/i);
+
+    const tenantReg = await register(baseUrl, { name: 'T2', email: 't2@example.com', password: 'password123', role: 'bhada_basne' });
+    const tenantToken = tenantReg.data.token;
+    const forbidden = await request(baseUrl, '/api/rooms', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${tenantToken}` },
+      body: JSON.stringify({ title: 'R', rent: 1000, tole_area: 'Hasanpur', latitude: 28.7, longitude: 80.6 })
+    });
+    assert.equal(forbidden.res.status, 403);
+  });
+
+  await t.test('room ownership authorization: other landlord cannot update/delete another owner room', async () => {
+    const { token: ownerToken, create } = await createRoomAsLandlord(baseUrl);
+    assert.equal(create.res.status, 201);
+    const roomId = create.data.id;
+
+    const other = await register(baseUrl, { name: 'Other', email: 'other@example.com', password: 'password123', role: 'gharbeti' });
+    const otherToken = other.data.token;
+
+    const update = await request(baseUrl, `/api/rooms/${roomId}`, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${otherToken}` },
+      body: JSON.stringify({ title: 'Hacked' })
+    });
+    assert.equal(update.res.status, 403);
+
+    const del = await request(baseUrl, `/api/rooms/${roomId}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${otherToken}` }
+    });
+    assert.equal(del.res.status, 403);
+
+    // owner can still see own listing (private endpoint)
+    const mine = await request(baseUrl, '/api/gharbeti/rooms', { headers: { Authorization: `Bearer ${ownerToken}` } });
+    assert.equal(mine.res.status, 200);
+    assert.ok(mine.data.some(r => r.id === roomId));
+  });
+
+  await t.test('inquiry availability: rejects missing/empty message and unavailable/unverified rooms', async () => {
+    const { token: ownerToken, create } = await createRoomAsLandlord(baseUrl);
+    const roomId = create.data.id;
+
+    const tenant = await register(baseUrl, { name: 'Tenant3', email: 't3@example.com', password: 'password123', role: 'bhada_basne' });
+    const tenantToken = tenant.data.token;
+
+    const emptyMsg = await request(baseUrl, '/api/inquiries', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${tenantToken}` },
+      body: JSON.stringify({ roomId, message: '   ' })
+    });
+    assert.equal(emptyMsg.res.status, 400);
+    assert.match(emptyMsg.data.error, /empty/i);
+
+    // room is pending/unverified by default => cannot inquire
+    const pending = await request(baseUrl, '/api/inquiries', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${tenantToken}` },
+      body: JSON.stringify({ roomId, message: 'Is this available?' })
+    });
+    assert.equal(pending.res.status, 409);
+
+    // mark verified+available by simulating admin path directly through DB would be invasive; instead create via landlord then use admin bootstrap route? No admin. Use DB update through exported db wrapper.
+    await new Promise((resolve, reject) => {
+      db.run(`UPDATE rooms SET verification_status='Verified', availability_status='Available', status='Available', last_confirmed_at=CURRENT_TIMESTAMP WHERE id=?`, [roomId], (err) => err ? reject(err) : resolve());
+    });
+
+    const ok = await request(baseUrl, '/api/inquiries', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${tenantToken}` },
+      body: JSON.stringify({ roomId, message: '  Is this available?  ' })
+    });
+    assert.equal(ok.res.status, 201);
+
+    // make rented then reject
+    await new Promise((resolve, reject) => {
+      db.run(`UPDATE rooms SET availability_status='Rented', status='Rented' WHERE id=?`, [roomId], (err) => err ? reject(err) : resolve());
+    });
+    const rented = await request(baseUrl, '/api/inquiries', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${tenantToken}` },
+      body: JSON.stringify({ roomId, message: 'Still free?' })
+    });
+    assert.equal(rented.res.status, 409);
+  });
+
+  await t.test('admin-only endpoints: require admin role and allow admin access', async () => {
+    const tenant = await register(baseUrl, { name: 'Tenant4', email: 't4@example.com', password: 'password123', role: 'bhada_basne' });
+    const tenantToken = tenant.data.token;
+
+    const forbidden = await request(baseUrl, '/api/admin/rooms', { headers: { Authorization: `Bearer ${tenantToken}` } });
+    assert.equal(forbidden.res.status, 403);
+
+    // create an admin directly in DB (bootstrap path not exposed as API)
+    const bcrypt = require('bcryptjs');
+    const hash = await bcrypt.hash('adminpass123', 10);
+    await new Promise((resolve, reject) => {
+      db.run(`INSERT INTO users (name,email,password,role,phone) VALUES (?,?,?,?,?)`, ['Admin', 'admin2@example.com', hash, 'admin', ''], function(err) { err ? reject(err) : resolve(this.lastID); });
+    });
+    const adminLogin = await login(baseUrl, { email: 'admin2@example.com', password: 'adminpass123' });
+    assert.equal(adminLogin.res.status, 200);
+    const adminToken = adminLogin.data.token;
+
+    const ok = await request(baseUrl, '/api/admin/rooms', { headers: { Authorization: `Bearer ${adminToken}` } });
+    assert.equal(ok.res.status, 200);
+    assert.ok(Array.isArray(ok.data));
+  });
+});

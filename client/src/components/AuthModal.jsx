@@ -169,15 +169,16 @@ export default function AuthModal({ isOpen, onClose, onLogin, onRegister }) {
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-gray-700 mb-1">Password (min 6 chars)</label>
+              <label className="block text-xs font-semibold text-gray-700 mb-1">Password (min 8 chars)</label>
               <div className="relative">
                 <Lock className="w-4 h-4 text-gray-400 absolute left-3 top-3" />
                 <input
                   type="password"
                   required
+                  minLength={8}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••"
+                  placeholder="********"
                   className="w-full pl-9 pr-4 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-red-500"
                 />
               </div>

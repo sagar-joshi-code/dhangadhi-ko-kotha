@@ -39,6 +39,7 @@ export default function App() {
 
   const [rooms, setRooms] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [roomsError, setRoomsError] = useState('');
   const [selectedRoom, setSelectedRoom] = useState(null);
 
   // Filters
@@ -92,21 +93,40 @@ export default function App() {
 
   const fetchRooms = async () => {
     setLoading(true);
+    setRoomsError('');
     try {
       const params = new URLSearchParams();
       if (minRent) params.set('minRent', minRent);
       if (maxRent) params.set('maxRent', maxRent);
       if (selectedTole) params.set('tole_area', selectedTole);
       if (selectedRoomType) params.set('room_type', selectedRoomType);
-      const qs = params.toString().replace(/\+/g, '%20');
+      const qs = params.toString();
       const url = `/api/rooms${qs ? `?${qs}` : ''}`;
 
       const res = await fetch(`${API_URL}${url}`);
       const text = await res.text();
-      const data = text ? JSON.parse(text) : [];
+      let data;
+      try {
+        data = text ? JSON.parse(text) : [];
+      } catch {
+        throw new Error('Received an invalid response from the server.');
+      }
+      if (!res.ok) {
+        throw new Error((data && data.error) || 'Failed to load rooms.');
+      }
+      if (!Array.isArray(data)) {
+        throw new Error('Received an unexpected response from the server.');
+      }
       setRooms(data);
     } catch (err) {
       console.error(err);
+      setRooms([]);
+      const msg = err && err.message ? err.message : 'Failed to load rooms.';
+      if (msg.includes('Failed to fetch') || msg.includes('NetworkError') || msg.toLowerCase().includes('network')) {
+        setRoomsError('Could not connect to the server. Please check your connection and try again.');
+      } else {
+        setRoomsError(msg);
+      }
     } finally {
       setLoading(false);
     }
@@ -333,11 +353,29 @@ export default function App() {
 
               {loading ? (
                 <div className="text-center py-20 text-gray-400 font-medium">Loading available rooms...</div>
+              ) : roomsError ? (
+                <div className="text-center py-20 bg-white rounded-3xl border border-red-100">
+                  <Home className="w-12 h-12 text-red-200 mx-auto mb-3" />
+                  <h3 className="text-base font-bold text-gray-800">Could not load rooms</h3>
+                  <p className="text-xs text-gray-500 mt-1 mb-4">{roomsError}</p>
+                  <button
+                    onClick={fetchRooms}
+                    className="bg-red-600 hover:bg-red-700 text-white font-bold px-5 py-2.5 rounded-xl text-sm shadow-sm transition-all"
+                  >
+                    Retry
+                  </button>
+                </div>
               ) : filteredRooms.length === 0 ? (
                 <div className="text-center py-20 bg-white rounded-3xl border border-dashed border-gray-200">
                   <Home className="w-12 h-12 text-gray-300 mx-auto mb-3" />
-                  <h3 className="text-base font-bold text-gray-800">No rooms found matching your criteria</h3>
-                  <p className="text-xs text-gray-500 mt-1 mb-4">Try adjusting your price range or Tole/Area filter.</p>
+                  <h3 className="text-base font-bold text-gray-800">
+                    {rooms.length === 0 ? 'No rooms available right now' : 'No rooms found matching your criteria'}
+                  </h3>
+                  <p className="text-xs text-gray-500 mt-1 mb-4">
+                    {rooms.length === 0
+                      ? 'Check back later for new listings in Dhangadhi.'
+                      : 'Try adjusting your price range or Tole/Area filter.'}
+                  </p>
                 </div>
               ) : viewMode === 'map' ? (
                 <div className="bg-white p-4 rounded-3xl border border-gray-100 shadow-sm">
