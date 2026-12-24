@@ -555,6 +555,7 @@ function ReportsSection({ reports, loading, busyKey, confirmAction, setConfirmAc
             const noteValue = reportNotes[report.id] ?? '';
             const isConfirming = confirmAction?.type === 'report' && confirmAction?.id === report.id;
             const confirmingMeta = isConfirming ? actionMeta[confirmAction.action] : null;
+            const roomMissing = report.room_exists === false || (report.room_exists === undefined && !report.room_title && !report.tole_area);
             return (
               <div key={report.id} className="bg-white rounded-2xl border border-gray-200 shadow-sm p-5">
                 <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-4">
@@ -562,10 +563,15 @@ function ReportsSection({ reports, loading, busyKey, confirmAction, setConfirmAc
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-xs font-mono text-gray-500">Report #{report.id}</span>
                       <StatusBadge className={statusClass}>{report.status || 'pending'}</StatusBadge>
+                      {roomMissing && <StatusBadge className="bg-gray-100 text-gray-700 border-gray-200">Room Deleted</StatusBadge>}
                     </div>
                     <div>
-                      <h4 className="font-bold text-gray-900">{report.room_title || `Room #${report.room_id}`}</h4>
-                      <p className="text-xs text-gray-500 mt-0.5">{report.tole_area ? `${report.tole_area}, Dhangadhi` : 'Location unavailable'} · Room ID: {report.room_id}</p>
+                      <h4 className="font-bold text-gray-900">{roomMissing ? 'Deleted room listing' : (report.room_title || `Room #${report.room_id}`)}</h4>
+                      <p className="text-xs text-gray-500 mt-0.5">
+                        {roomMissing
+                          ? `The associated room record was deleted (Room ID: ${report.room_id ?? 'N/A'}).`
+                          : `${report.tole_area ? `${report.tole_area}, Dhangadhi` : 'Location unavailable'} · Room ID: ${report.room_id}`}
+                      </p>
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
                       <div className="bg-gray-50 border border-gray-100 rounded-lg p-2.5">
@@ -624,13 +630,15 @@ function ReportsSection({ reports, loading, busyKey, confirmAction, setConfirmAc
                         {Object.entries(actionMeta).map(([action, meta]) => {
                           const key = `report-${report.id}-${action}`;
                           const isBusy = busyKey === key;
+                          const roomActionUnavailable = action === 'under-review' && roomMissing;
                           // Review is only meaningful for pending; keep others available for admin workflow.
-                          const disabled = !!busyKey || (action === 'review' && report.status !== 'pending');
+                          const disabled = !!busyKey || (action === 'review' && report.status !== 'pending') || roomActionUnavailable;
                           return (
                             <button
                               key={action}
                               onClick={() => meta.confirm ? setConfirmAction({ type: 'report', id: report.id, action }) : runReportAction(report.id, action)}
                               disabled={disabled}
+                              title={roomActionUnavailable ? 'Associated room was deleted' : undefined}
                               className={`px-3 py-1.5 rounded-lg text-[11px] font-bold transition-all disabled:opacity-50 ${meta.className}`}
                             >
                               {isBusy ? 'Processing...' : meta.label}
