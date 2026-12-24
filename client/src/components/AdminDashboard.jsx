@@ -133,6 +133,33 @@ export default function AdminDashboard({ user, token }) {
     }
   };
 
+  const runRoomDelete = async (roomId) => {
+    const key = `room-${roomId}-delete`;
+    setBusyKey(key);
+    try {
+      const res = await fetch(`${API_URL}/api/rooms/${roomId}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      const text = await res.text();
+      const data = text ? JSON.parse(text) : {};
+      if (!res.ok) {
+        if (res.status === 404) {
+          setConfirmAction(null);
+          await refreshAll();
+        }
+        throw new Error(data.error || 'Failed to delete listing');
+      }
+      showFeedback('success', data.message || 'Listing removed successfully');
+      setConfirmAction(null);
+      await refreshAll();
+    } catch (err) {
+      showFeedback('error', err.message || 'Failed to delete listing');
+    } finally {
+      setBusyKey('');
+    }
+  };
+
   const runReportAction = async (reportId, action) => {
     const key = `report-${reportId}-${action}`;
     setBusyKey(key);
@@ -241,6 +268,7 @@ export default function AdminDashboard({ user, token }) {
           confirmAction={confirmAction}
           setConfirmAction={setConfirmAction}
           runRoomAction={runRoomAction}
+          runRoomDelete={runRoomDelete}
         />
       ) : (
         <ReportsSection
@@ -258,7 +286,7 @@ export default function AdminDashboard({ user, token }) {
   );
 }
 
-function RoomsSection({ rooms, loading, activeTab, busyKey, confirmAction, setConfirmAction, runRoomAction }) {
+function RoomsSection({ rooms, loading, activeTab, busyKey, confirmAction, setConfirmAction, runRoomAction, runRoomDelete }) {
   const sectionTitles = {
     pending: 'Pending Listings',
     verified: 'Verified Listings',
@@ -294,6 +322,7 @@ function RoomsSection({ rooms, loading, activeTab, busyKey, confirmAction, setCo
               confirmAction={confirmAction}
               setConfirmAction={setConfirmAction}
               runRoomAction={runRoomAction}
+              runRoomDelete={runRoomDelete}
             />
           ))}
         </div>
@@ -302,7 +331,7 @@ function RoomsSection({ rooms, loading, activeTab, busyKey, confirmAction, setCo
   );
 }
 
-function RoomModerationCard({ room, busyKey, confirmAction, setConfirmAction, runRoomAction }) {
+function RoomModerationCard({ room, busyKey, confirmAction, setConfirmAction, runRoomAction, runRoomDelete }) {
   const [activePhoto, setActivePhoto] = useState(0);
   const photos = Array.isArray(room.photos) && room.photos.length > 0
     ? room.photos
@@ -428,10 +457,11 @@ function RoomModerationCard({ room, busyKey, confirmAction, setConfirmAction, ru
               {confirmAction.action === 'reject' && 'Reject this listing? It will be marked as Rejected and hidden from public discovery.'}
               {confirmAction.action === 'approve' && 'Approve this listing? It will be marked Verified and available for public discovery (subject to freshness/availability rules).'}
               {confirmAction.action === 'under-review' && 'Move this listing to Under Review? It will be hidden from public discovery until reviewed.'}
+              {confirmAction.action === 'delete' && 'Remove this listing permanently? This deletes the room and its inquiries and cannot be undone.'}
             </p>
             <div className="mt-3 flex items-center gap-2">
               <button
-                onClick={() => runRoomAction(room.id, confirmAction.action)}
+                onClick={() => confirmAction.action === 'delete' ? runRoomDelete(room.id) : runRoomAction(room.id, confirmAction.action)}
                 disabled={busyKey === `room-${room.id}-${confirmAction.action}`}
                 className="px-3 py-1.5 rounded-lg text-xs font-bold bg-gray-900 text-white hover:bg-black disabled:opacity-60"
               >
@@ -463,6 +493,14 @@ function RoomModerationCard({ room, busyKey, confirmAction, setConfirmAction, ru
                 </button>
               );
             })}
+            <button
+              onClick={() => setConfirmAction({ type: 'room', id: room.id, action: 'delete' })}
+              disabled={!!busyKey}
+              className="px-3 py-2 rounded-xl text-xs font-bold transition-all disabled:opacity-60 bg-gray-700 hover:bg-gray-800 text-white flex items-center gap-1.5"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>{busyKey === `room-${room.id}-delete` ? 'Processing...' : 'Remove Listing'}</span>
+            </button>
           </div>
         )}
       </div>
