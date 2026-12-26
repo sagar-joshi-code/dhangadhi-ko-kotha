@@ -105,9 +105,12 @@ export default function App() {
 
       const res = await fetch(`${API_URL}${url}`);
       const text = await res.text();
+      if (!text.trim()) {
+        throw new Error('Received an invalid response from the server.');
+      }
       let data;
       try {
-        data = text ? JSON.parse(text) : [];
+        data = JSON.parse(text);
       } catch {
         throw new Error('Received an invalid response from the server.');
       }

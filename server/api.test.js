@@ -214,6 +214,36 @@ test('backend API behaviors', async (t) => {
     assert.equal(rented.res.status, 409);
   });
 
+  await t.test('inquiry freshness: rejects stale Verified+Available room older than 21 days and does not insert inquiry', async () => {
+    const { create } = await createRoomAsLandlord(baseUrl, { title: 'Stale Room' });
+    assert.equal(create.res.status, 201);
+    const roomId = create.data.id;
+
+    const tenant = await register(baseUrl, { name: 'Tenant Stale', email: `stale${Math.random()}@example.com`, password: 'password123', role: 'bhada_basne' });
+    const tenantToken = tenant.data.token;
+
+    await new Promise((resolve, reject) => {
+      db.run(
+        `UPDATE rooms SET verification_status='Verified', availability_status='Available', status='Available', last_confirmed_at=datetime('now', '-22 days') WHERE id=?`,
+        [roomId],
+        (err) => (err ? reject(err) : resolve())
+      );
+    });
+
+    const stale = await request(baseUrl, '/api/inquiries', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${tenantToken}` },
+      body: JSON.stringify({ roomId, message: 'Is this still available?' })
+    });
+    assert.equal(stale.res.status, 409);
+    assert.match(stale.data.error, /not currently available/i);
+
+    const countRow = await new Promise((resolve, reject) => {
+      db.get(`SELECT COUNT(*) AS count FROM inquiries WHERE room_id = ?`, [roomId], (err, row) => (err ? reject(err) : resolve(row)));
+    });
+    assert.equal(countRow.count, 0);
+  });
+
   await t.test('admin-only endpoints: require admin role and allow admin access', async () => {
     const tenant = await register(baseUrl, { name: 'Tenant4', email: 't4@example.com', password: 'password123', role: 'bhada_basne' });
     const tenantToken = tenant.data.token;
