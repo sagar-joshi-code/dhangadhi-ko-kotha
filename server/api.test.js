@@ -333,6 +333,7 @@ test('admin bootstrap provisioning', async (t) => {
     delete process.env.ADMIN_NAME;
     delete process.env.ADMIN_EMAIL;
     delete process.env.ADMIN_PASSWORD;
+    delete process.env.ADMIN_PROMOTE_EXISTING;
   }
 
   function getUser(db, email) {
@@ -405,7 +406,7 @@ test('admin bootstrap provisioning', async (t) => {
     assert.equal(await countAdmins(db), 2);
   });
 
-  await t.test('refuses to modify an existing non-admin account', async (t) => {
+  await t.test('refuses to modify an existing non-admin account when promotion is absent', async (t) => {
     const db = await setup(t);
     const userHash = await db.hashPassword('userpass123');
     await insertUser(db, { name: 'Regular User', email: 'person@example.com', password: userHash, role: 'bhada_basne', phone: '9811111111' });
@@ -413,6 +414,7 @@ test('admin bootstrap provisioning', async (t) => {
     process.env.ADMIN_EMAIL = 'person@example.com';
     process.env.ADMIN_PASSWORD = 'adminpass123';
     process.env.ADMIN_NAME = 'Should Not Apply';
+    delete process.env.ADMIN_PROMOTE_EXISTING;
     await db.bootstrapAdmin();
 
     const user = await getUser(db, 'person@example.com');
@@ -420,6 +422,61 @@ test('admin bootstrap provisioning', async (t) => {
     assert.equal(user.role, 'bhada_basne');
     assert.equal(await bcrypt.compare('userpass123', user.password), true);
     assert.equal(await bcrypt.compare('adminpass123', user.password), false);
+    assert.equal(await countAdmins(db), 0);
+  });
+
+  await t.test("promotes only the exact matching non-admin when ADMIN_PROMOTE_EXISTING='true'", async (t) => {
+    const db = await setup(t);
+    const userHash = await db.hashPassword('userpass123');
+    const otherHash = await db.hashPassword('otherpass123');
+    const targetId = await insertUser(db, { name: 'Regular User', email: 'person@example.com', password: userHash, role: 'bhada_basne', phone: '9811111111' });
+    await insertUser(db, { name: 'Other User', email: 'other@example.com', password: otherHash, role: 'gharbeti', phone: '9822222222' });
+
+    process.env.ADMIN_EMAIL = 'person@example.com';
+    process.env.ADMIN_PASSWORD = 'adminpass123';
+    process.env.ADMIN_NAME = 'Promoted Admin';
+    process.env.ADMIN_PROMOTE_EXISTING = 'true';
+    await db.bootstrapAdmin();
+
+    const promoted = await getUser(db, 'person@example.com');
+    const other = await getUser(db, 'other@example.com');
+    assert.equal(promoted.id, targetId);
+    assert.equal(promoted.email, 'person@example.com');
+    assert.equal(promoted.name, 'Promoted Admin');
+    assert.equal(promoted.role, 'admin');
+    assert.equal(await bcrypt.compare('adminpass123', promoted.password), true);
+    assert.equal(await bcrypt.compare('userpass123', promoted.password), false);
+
+    // preserved fields / other records unchanged
+    const promotedRow = await new Promise((resolve, reject) => {
+      db.get('SELECT id, email, phone, role FROM users WHERE email = ?', ['person@example.com'], (err, row) => err ? reject(err) : resolve(row));
+    });
+    assert.equal(promotedRow.id, targetId);
+    assert.equal(promotedRow.email, 'person@example.com');
+    assert.equal(promotedRow.phone, '9811111111');
+    assert.equal(promotedRow.role, 'admin');
+
+    assert.equal(other.name, 'Other User');
+    assert.equal(other.role, 'gharbeti');
+    assert.equal(await bcrypt.compare('otherpass123', other.password), true);
+    assert.equal(await countAdmins(db), 1);
+  });
+
+  await t.test("promotion is refused when ADMIN_PROMOTE_EXISTING is not exactly 'true'", async (t) => {
+    const db = await setup(t);
+    const userHash = await db.hashPassword('userpass123');
+    await insertUser(db, { name: 'Regular User', email: 'person@example.com', password: userHash, role: 'bhada_basne', phone: '9811111111' });
+
+    process.env.ADMIN_EMAIL = 'person@example.com';
+    process.env.ADMIN_PASSWORD = 'adminpass123';
+    process.env.ADMIN_NAME = 'Should Not Apply';
+    process.env.ADMIN_PROMOTE_EXISTING = 'TRUE';
+    await db.bootstrapAdmin();
+
+    const user = await getUser(db, 'person@example.com');
+    assert.equal(user.role, 'bhada_basne');
+    assert.equal(user.name, 'Regular User');
+    assert.equal(await bcrypt.compare('userpass123', user.password), true);
     assert.equal(await countAdmins(db), 0);
   });
 

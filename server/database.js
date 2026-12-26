@@ -371,6 +371,7 @@ async function bootstrapAdmin() {
 
   try {
     const cleanEmail = String(adminEmail).trim().toLowerCase();
+    const promoteExisting = process.env.ADMIN_PROMOTE_EXISTING === 'true';
 
     const existingUser = await client.execute({
       sql: "SELECT id, role FROM users WHERE email = ? LIMIT 1",
@@ -380,7 +381,21 @@ async function bootstrapAdmin() {
     if (existingUser.rows && existingUser.rows.length > 0) {
       const row = existingUser.rows[0];
       if (row.role !== 'admin') {
-        console.log('Admin bootstrap aborted: configured email belongs to a non-admin account. No changes made.');
+        if (!promoteExisting) {
+          console.log('Admin bootstrap aborted: configured email belongs to a non-admin account. No changes made.');
+          return;
+        }
+
+        const hashedPassword = await hashPassword(adminPassword);
+        const promoted = await client.execute({
+          sql: "UPDATE users SET name = ?, password = ?, role = 'admin' WHERE id = ? AND role = ?",
+          args: [adminName, hashedPassword, row.id, row.role]
+        });
+        if (Number(promoted.rowsAffected || 0) !== 1) {
+          console.log('Admin bootstrap aborted: target account changed concurrently. No changes made.');
+          return;
+        }
+        console.log('Administrator account promoted successfully.');
         return;
       }
 
