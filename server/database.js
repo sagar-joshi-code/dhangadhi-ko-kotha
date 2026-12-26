@@ -370,19 +370,26 @@ async function bootstrapAdmin() {
   bootstrapping = true;
 
   try {
-    // Check if an administrator already exists (idempotent; prevents multiple admins)
-    const existingAdmin = await client.execute("SELECT id FROM users WHERE role = 'admin' LIMIT 1");
-    if (existingAdmin.rows && existingAdmin.rows.length > 0) {
-      console.log('Admin bootstrap skipped: administrator account already exists.');
-      return;
-    }
-
     const cleanEmail = String(adminEmail).trim().toLowerCase();
 
-    // Handle an existing email belonging to a non-admin account explicitly
-    const existingUser = await client.execute("SELECT id, role FROM users WHERE email = ? LIMIT 1", [cleanEmail]);
+    const existingUser = await client.execute({
+      sql: "SELECT id, role FROM users WHERE email = ? LIMIT 1",
+      args: [cleanEmail]
+    });
+
     if (existingUser.rows && existingUser.rows.length > 0) {
-      console.log(`Admin bootstrap aborted: email ${cleanEmail} is already registered as a non-admin account.`);
+      const row = existingUser.rows[0];
+      if (row.role !== 'admin') {
+        console.log('Admin bootstrap aborted: configured email belongs to a non-admin account. No changes made.');
+        return;
+      }
+
+      const hashedPassword = await hashPassword(adminPassword);
+      await client.execute({
+        sql: "UPDATE users SET name = ?, password = ?, role = 'admin' WHERE id = ?",
+        args: [adminName, hashedPassword, row.id]
+      });
+      console.log('Administrator account updated successfully.');
       return;
     }
 
