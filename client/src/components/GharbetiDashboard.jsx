@@ -28,6 +28,7 @@ const AVAILABILITY_STYLES = {
 const MAX_PHOTOS = 5;
 const MAX_DIMENSION = 1600;
 const TARGET_QUALITY = 0.8;
+const MAX_UPLOAD_BYTES = 5 * 1024 * 1024; // must match backend upload limit
 const ALLOWED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 
 function isFiniteCoord(value) {
@@ -70,9 +71,8 @@ async function compressImage(file) {
   const targetW = Math.max(1, Math.round(srcW * scale));
   const targetH = Math.max(1, Math.round(srcH * scale));
 
-  // Avoid unnecessary recompression for already-small JPEG/WEBP? We still normalize to WebP for consistency/size
-  // but skip work if already within dims and very small and already webp/jpeg? Keep simple: only skip if within dims AND file <= 300KB and is webp
-  const alreadySmallWebp = scale === 1 && file.type === 'image/webp' && file.size <= 300 * 1024;
+  // Skip recompression only for already-small WebP files that are within dimensions and within size limit.
+  const alreadySmallWebp = scale === 1 && file.type === 'image/webp' && file.size <= 300 * 1024 && file.size <= MAX_UPLOAD_BYTES;
   if (alreadySmallWebp) return file;
 
   const canvas = document.createElement('canvas');
@@ -83,18 +83,29 @@ async function compressImage(file) {
   ctx.drawImage(img, 0, 0, targetW, targetH);
 
   let blob = await canvasToBlob(canvas, 'image/webp', TARGET_QUALITY);
-  // Fallback if browser returns null or unsupported webp encoding
-  if (!blob) {
+  // Some browsers return PNG (or another type) when WebP encoding is unsupported; only accept actual WebP.
+  if (!blob || blob.type !== 'image/webp') {
     blob = await canvasToBlob(canvas, 'image/jpeg', TARGET_QUALITY);
   }
-  if (!blob) throw new Error(`${file.name}: image compression failed.`);
+  if (!blob) {
+    throw new Error(`${file.name}: image compression failed. Please try a different photo.`);
+  }
 
-  // If compression somehow makes it bigger and original was already within dims, use original (when type allowed)
-  if (scale === 1 && blob.size > file.size && ALLOWED_IMAGE_TYPES.includes(file.type)) {
+  // If compression made it bigger but the original is already within dims and under the upload limit, keep original.
+  if (scale === 1 && blob.size > file.size && ALLOWED_IMAGE_TYPES.includes(file.type) && file.size <= MAX_UPLOAD_BYTES) {
     return file;
   }
 
-  const outType = blob.type || 'image/webp';
+  const outType = blob.type;
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(outType)) {
+    throw new Error(`${file.name}: unsupported compressed image format (${outType || 'unknown'}).`);
+  }
+
+  const finalFileSize = blob.size;
+  if (finalFileSize > MAX_UPLOAD_BYTES) {
+    throw new Error(`${file.name}: compressed image is still over 5 MB. Please choose a smaller photo.`);
+  }
+
   const baseName = (file.name || 'photo').replace(/\.[^.]+$/, '').slice(0, 80) || 'photo';
   return new File([blob], `${baseName}.${extForType(outType)}`, { type: outType, lastModified: Date.now() });
 }

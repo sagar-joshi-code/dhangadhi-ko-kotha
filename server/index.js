@@ -351,8 +351,19 @@ app.post('/api/rooms', authenticateToken, (req, res) => {
   const cleanWaterType = water_type && ['24hr Boring', 'Drinking + Boring', 'Scheduled'].includes(water_type) ? water_type : '24hr Boring';
   const numElectricity = electricity_rate !== undefined ? Number(electricity_rate) : 13.0;
 
+  if (photos !== undefined) {
+    if (!Array.isArray(photos)) {
+      return res.status(400).json({ error: 'Photos must be an array' });
+    }
+    if (photos.length > 5) {
+      return res.status(400).json({ error: 'A maximum of 5 photos is allowed' });
+    }
+  }
+
   const amenitiesStr = Array.isArray(amenities) ? amenities.map(s => String(s).trim()).filter(Boolean).join(', ') : (amenities ? String(amenities).trim() : '');
-  const photosArray = Array.isArray(photos) ? photos.map(p => String(p).trim()) : ['https://images.unsplash.com/photo-1522708323590-d24dbb6b0267?auto=format&fit=crop&w=800&q=80'];
+  const photosArray = photos === undefined
+    ? ['https://images.unsplash.com/photo-1522708323590-d24dbb6b0267?auto=format&fit=crop&w=800&q=80']
+    : photos.map(p => String(p).trim());
   const photosJson = JSON.stringify(photosArray);
 
   db.run(
@@ -479,8 +490,19 @@ app.put('/api/rooms/:id', authenticateToken, (req, res) => {
     const amenitiesStr = Array.isArray(amenities) 
       ? amenities.map(s => String(s).trim()).filter(Boolean).join(', ') 
       : (amenities !== undefined ? String(amenities).trim() : room.amenities);
-      
-    const photosJson = photos !== undefined ? JSON.stringify(Array.isArray(photos) ? photos.map(p => String(p).trim()) : [photos]) : room.photos;
+
+    if (photos !== undefined) {
+      if (!Array.isArray(photos)) {
+        return res.status(400).json({ error: 'Photos must be an array' });
+      }
+      if (photos.length > 5) {
+        return res.status(400).json({ error: 'A maximum of 5 photos is allowed' });
+      }
+    }
+
+    const photosJson = photos === undefined
+      ? room.photos
+      : JSON.stringify(photos.map(p => String(p).trim()));
 
     db.run(
       `UPDATE rooms SET title = ?, description = ?, rent = ?, tole_area = ?, room_type = ?, amenities = ?, photos = ?, status = ?, verification_status = ?, availability_status = ?, tenant_preference = ?, water_type = ?, electricity_rate = ?, latitude = ?, longitude = ? WHERE id = ?`,

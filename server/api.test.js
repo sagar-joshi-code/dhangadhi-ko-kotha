@@ -265,4 +265,63 @@ test('backend API behaviors', async (t) => {
     assert.equal(ok.res.status, 200);
     assert.ok(Array.isArray(ok.data));
   });
+
+  await t.test('room photo validation: accepts exactly 5 and empty array; rejects more than 5 on create', async () => {
+    const fivePhotos = [
+      'https://example.com/1.jpg',
+      'https://example.com/2.jpg',
+      'https://example.com/3.jpg',
+      'https://example.com/4.jpg',
+      'https://example.com/5.jpg'
+    ];
+    const created = await createRoomAsLandlord(baseUrl, { photos: fivePhotos, title: 'Five Photos' });
+    assert.equal(created.create.res.status, 201);
+
+    const row = await new Promise((resolve, reject) => {
+      db.get(`SELECT photos FROM rooms WHERE id = ?`, [created.create.data.id], (err, r) => err ? reject(err) : resolve(r));
+    });
+    assert.deepEqual(JSON.parse(row.photos), fivePhotos);
+
+    const empty = await createRoomAsLandlord(baseUrl, { photos: [], title: 'No Photos' });
+    assert.equal(empty.create.res.status, 201);
+    const emptyRow = await new Promise((resolve, reject) => {
+      db.get(`SELECT photos FROM rooms WHERE id = ?`, [empty.create.data.id], (err, r) => err ? reject(err) : resolve(r));
+    });
+    assert.deepEqual(JSON.parse(emptyRow.photos), []);
+
+    const tooMany = await createRoomAsLandlord(baseUrl, {
+      title: 'Too Many',
+      photos: ['1','2','3','4','5','6'].map(n => `https://example.com/${n}.jpg`)
+    });
+    assert.equal(tooMany.create.res.status, 400);
+    assert.match(tooMany.create.data.error, /maximum of 5/i);
+  });
+
+  await t.test('room photo validation on update: rejects more than 5 and preserves photos when omitted', async () => {
+    const initialPhotos = ['https://example.com/a.jpg', 'https://example.com/b.jpg'];
+    const { token, create } = await createRoomAsLandlord(baseUrl, { photos: initialPhotos, title: 'Update Photos' });
+    assert.equal(create.res.status, 201);
+    const roomId = create.data.id;
+
+    const tooMany = await request(baseUrl, `/api/rooms/${roomId}`, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ photos: ['1','2','3','4','5','6'].map(n => `https://example.com/${n}.jpg`) })
+    });
+    assert.equal(tooMany.res.status, 400);
+    assert.match(tooMany.data.error, /maximum of 5/i);
+
+    const omitPhotos = await request(baseUrl, `/api/rooms/${roomId}`, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ title: 'Updated Title Only' })
+    });
+    assert.equal(omitPhotos.res.status, 200);
+
+    const row = await new Promise((resolve, reject) => {
+      db.get(`SELECT title, photos FROM rooms WHERE id = ?`, [roomId], (err, r) => err ? reject(err) : resolve(r));
+    });
+    assert.equal(row.title, 'Updated Title Only');
+    assert.deepEqual(JSON.parse(row.photos), initialPhotos);
+  });
 });
