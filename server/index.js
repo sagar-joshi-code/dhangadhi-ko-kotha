@@ -1038,7 +1038,14 @@ app.use((err, req, res, next) => {
 });
 
 if (require.main === module) {
-  db.dbReady.then(() => {
+  db.dbReady.then(async () => {
+    if (process.env.ADMIN_BOOTSTRAP_ON_START === 'true') {
+      if (!process.env.ADMIN_EMAIL || !process.env.ADMIN_PASSWORD) {
+        throw new Error('ADMIN_BOOTSTRAP_ON_START is true but ADMIN_EMAIL and ADMIN_PASSWORD must be configured.');
+      }
+      await db.bootstrapAdmin();
+    }
+
     // Development-only demo seeding (opt-in: NODE_ENV=development AND SEED_DEMO_DATA=true)
     if (process.env.NODE_ENV === 'development' && process.env.SEED_DEMO_DATA === 'true') {
       db.seedDemoData();
