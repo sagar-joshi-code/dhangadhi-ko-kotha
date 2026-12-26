@@ -71,7 +71,7 @@ export default function AuthModal({ isOpen, onClose, onLogin, onRegister }) {
         </div>
 
         <div className="p-6">
-          <div className="flex bg-gray-100 p-1 rounded-xl mb-6">
+          <div className="flex bg-gray-100 p-1 rounded-xl mb-5">
             <button
               type="button"
               onClick={() => { setIsLogin(true); setError(''); }}
@@ -87,6 +87,20 @@ export default function AuthModal({ isOpen, onClose, onLogin, onRegister }) {
               Register
             </button>
           </div>
+
+          {isLogin ? (
+            <div className="mb-4 rounded-xl border border-blue-100 bg-blue-50 px-4 py-3">
+              <p className="text-xs leading-relaxed text-blue-800">
+                Administrators, Gharbetis, and Bhada Basne use this same login form. Your account type is detected automatically.
+              </p>
+            </div>
+          ) : (
+            <div className="mb-4 rounded-xl border border-amber-100 bg-amber-50 px-4 py-3">
+              <p className="text-xs leading-relaxed text-amber-800">
+                Creating a new public account? Choose whether you are looking for a room or listing a room.
+              </p>
+            </div>
+          )}
 
           {error && (
             <div className="mb-4 bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-xl text-xs font-medium">
@@ -127,28 +141,32 @@ export default function AuthModal({ isOpen, onClose, onLogin, onRegister }) {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-gray-700 mb-2">Select Your Role</label>
+                  <label className="block text-xs font-semibold text-gray-700 mb-1">Choose your account type</label>
+                  <p className="text-[11px] text-gray-500 mb-2">Select the option that best describes you.</p>
                   <div className="grid grid-cols-2 gap-3">
                     <button
                       type="button"
                       onClick={() => setRole('bhada_basne')}
-                      className={`flex flex-col items-center p-3 rounded-xl border text-left transition-all ${role === 'bhada_basne' ? 'border-red-600 bg-red-50 text-red-900' : 'border-gray-200 hover:bg-gray-50'}`}
+                      className={`flex flex-col items-center p-3 rounded-xl border text-center transition-all ${role === 'bhada_basne' ? 'border-red-600 bg-red-50 text-red-900' : 'border-gray-200 hover:bg-gray-50'}`}
                     >
                       <UserCheck className="w-5 h-5 text-red-600 mb-1" />
                       <span className="text-xs font-bold">Bhada Basne</span>
-                      <span className="text-[10px] text-gray-500">Looking for rooms</span>
+                      <span className="text-[10px] text-gray-500 leading-tight">Looking for rooms</span>
                     </button>
 
                     <button
                       type="button"
                       onClick={() => setRole('gharbeti')}
-                      className={`flex flex-col items-center p-3 rounded-xl border text-left transition-all ${role === 'gharbeti' ? 'border-red-600 bg-red-50 text-red-900' : 'border-gray-200 hover:bg-gray-50'}`}
+                      className={`flex flex-col items-center p-3 rounded-xl border text-center transition-all ${role === 'gharbeti' ? 'border-red-600 bg-red-50 text-red-900' : 'border-gray-200 hover:bg-gray-50'}`}
                     >
                       <Shield className="w-5 h-5 text-red-600 mb-1" />
                       <span className="text-xs font-bold">Gharbeti</span>
-                      <span className="text-[10px] text-gray-500">Listing rooms/flats</span>
+                      <span className="text-[10px] text-gray-500 leading-tight">Listing rooms/flats</span>
                     </button>
                   </div>
+                  <p className="mt-2 text-[11px] text-gray-500 leading-relaxed">
+                    Admin accounts are created separately and cannot register publicly.
+                  </p>
                 </div>
               </>
             )}
