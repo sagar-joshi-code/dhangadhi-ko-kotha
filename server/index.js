@@ -955,7 +955,22 @@ app.post('/api/upload', authenticateToken, upload.single('photo'), async (req, r
     const result = await uploadStream();
     res.json({ url: result.secure_url });
   } catch (err) {
-    console.error('Upload error:', err);
+    const cloudinaryDetails = err && err.error && typeof err.error === 'object'
+      ? {
+          message: typeof err.error.message === 'string' ? err.error.message : undefined,
+          http_code: typeof err.error.http_code === 'number' ? err.error.http_code : undefined,
+          name: typeof err.error.name === 'string' ? err.error.name : undefined
+        }
+      : undefined;
+
+    const safeErrorLog = {
+      http_code: typeof err?.http_code === 'number' ? err.http_code : (typeof err?.status === 'number' ? err.status : undefined),
+      name: typeof err?.name === 'string' ? err.name : undefined,
+      message: typeof err?.message === 'string' ? err.message : undefined,
+      cloudinary: cloudinaryDetails
+    };
+
+    console.error('Upload error:', safeErrorLog);
     res.status(500).json({ error: err.message || 'Image upload failed' });
   }
 });
