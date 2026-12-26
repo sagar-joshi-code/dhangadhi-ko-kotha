@@ -325,3 +325,118 @@ test('backend API behaviors', async (t) => {
     assert.deepEqual(JSON.parse(row.photos), initialPhotos);
   });
 });
+
+const bcrypt = require('bcryptjs');
+
+test('admin bootstrap provisioning', async (t) => {
+  function cleanupEnv() {
+    delete process.env.ADMIN_NAME;
+    delete process.env.ADMIN_EMAIL;
+    delete process.env.ADMIN_PASSWORD;
+  }
+
+  function getUser(db, email) {
+    return new Promise((resolve, reject) => {
+      db.get('SELECT id, name, email, password, role FROM users WHERE email = ?', [email], (err, row) => err ? reject(err) : resolve(row));
+    });
+  }
+
+  function countAdmins(db) {
+    return new Promise((resolve, reject) => {
+      db.get("SELECT COUNT(*) as count FROM users WHERE role = 'admin'", (err, row) => err ? reject(err) : resolve(Number(row.count)));
+    });
+  }
+
+  function insertUser(db, { name, email, password, role, phone = '' }) {
+    return new Promise((resolve, reject) => {
+      db.run('INSERT INTO users (name, email, password, role, phone) VALUES (?, ?, ?, ?, ?)', [name, email, password, role, phone], function(err) {
+        if (err) reject(err); else resolve(this.lastID);
+      });
+    });
+  }
+
+  async function setup(t) {
+    cleanupEnv();
+    const { db, tmpDir } = loadApp();
+    await db.dbReady;
+    t.after(() => {
+      cleanupEnv();
+      try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+    });
+    return db;
+  }
+
+  await t.test("updates an existing admin's name and password", async (t) => {
+    const db = await setup(t);
+    const oldHash = await db.hashPassword('oldpass123');
+    await insertUser(db, { name: 'Old Name', email: 'admin@example.com', password: oldHash, role: 'admin', phone: '9800000000' });
+
+    process.env.ADMIN_EMAIL = '  ADMIN@EXAMPLE.COM  ';
+    process.env.ADMIN_PASSWORD = 'newpass123';
+    process.env.ADMIN_NAME = 'New Admin Name';
+    await db.bootstrapAdmin();
+
+    const user = await getUser(db, 'admin@example.com');
+    assert.equal(user.name, 'New Admin Name');
+    assert.equal(user.role, 'admin');
+    assert.equal(await bcrypt.compare('newpass123', user.password), true);
+    assert.equal(await bcrypt.compare('oldpass123', user.password), false);
+    assert.equal(await countAdmins(db), 1);
+  });
+
+  await t.test('creates the configured admin when another admin already exists', async (t) => {
+    const db = await setup(t);
+    const existingHash = await db.hashPassword('existingpass');
+    await insertUser(db, { name: 'Existing Admin', email: 'existing@example.com', password: existingHash, role: 'admin', phone: '' });
+
+    process.env.ADMIN_EMAIL = 'second@example.com';
+    process.env.ADMIN_PASSWORD = 'secondpass123';
+    process.env.ADMIN_NAME = 'Second Admin';
+    await db.bootstrapAdmin();
+
+    const existing = await getUser(db, 'existing@example.com');
+    const second = await getUser(db, 'second@example.com');
+    assert.equal(existing.name, 'Existing Admin');
+    assert.equal(existing.role, 'admin');
+    assert.equal(await bcrypt.compare('existingpass', existing.password), true);
+    assert.equal(second.name, 'Second Admin');
+    assert.equal(second.role, 'admin');
+    assert.equal(await bcrypt.compare('secondpass123', second.password), true);
+    assert.equal(await countAdmins(db), 2);
+  });
+
+  await t.test('refuses to modify an existing non-admin account', async (t) => {
+    const db = await setup(t);
+    const userHash = await db.hashPassword('userpass123');
+    await insertUser(db, { name: 'Regular User', email: 'person@example.com', password: userHash, role: 'bhada_basne', phone: '9811111111' });
+
+    process.env.ADMIN_EMAIL = 'person@example.com';
+    process.env.ADMIN_PASSWORD = 'adminpass123';
+    process.env.ADMIN_NAME = 'Should Not Apply';
+    await db.bootstrapAdmin();
+
+    const user = await getUser(db, 'person@example.com');
+    assert.equal(user.name, 'Regular User');
+    assert.equal(user.role, 'bhada_basne');
+    assert.equal(await bcrypt.compare('userpass123', user.password), true);
+    assert.equal(await bcrypt.compare('adminpass123', user.password), false);
+    assert.equal(await countAdmins(db), 0);
+  });
+
+  await t.test('repeated sequential bootstrap calls do not create duplicate accounts', async (t) => {
+    const db = await setup(t);
+
+    process.env.ADMIN_EMAIL = 'repeat@example.com';
+    process.env.ADMIN_PASSWORD = 'repeatpass123';
+    process.env.ADMIN_NAME = 'Repeat Admin';
+    await db.bootstrapAdmin();
+    await db.bootstrapAdmin();
+    await db.bootstrapAdmin();
+
+    const user = await getUser(db, 'repeat@example.com');
+    assert.equal(user.name, 'Repeat Admin');
+    assert.equal(user.role, 'admin');
+    assert.equal(await bcrypt.compare('repeatpass123', user.password), true);
+    assert.equal(await countAdmins(db), 1);
+  });
+});
