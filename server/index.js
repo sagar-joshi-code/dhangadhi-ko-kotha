@@ -955,19 +955,46 @@ app.post('/api/upload', authenticateToken, upload.single('photo'), async (req, r
     const result = await uploadStream();
     res.json({ url: result.secure_url });
   } catch (err) {
+    const response = err && typeof err.response === 'object' ? err.response : undefined;
+    const responseHeaders = response && typeof response.headers === 'object' ? response.headers : undefined;
+    const headerEntries = responseHeaders ? Object.entries(responseHeaders) : [];
+    const xCldErrorEntry = headerEntries.find(([key]) => String(key).toLowerCase() === 'x-cld-error');
+    const xCldError = xCldErrorEntry && typeof xCldErrorEntry[1] === 'string' ? xCldErrorEntry[1] : undefined;
+
+    let responseBody = response ? response.body : undefined;
+    if (typeof responseBody === 'string') {
+      try { responseBody = JSON.parse(responseBody); } catch { /* ignore non-JSON body */ }
+    }
+    const bodyError = responseBody && typeof responseBody === 'object' ? responseBody.error : undefined;
+
     const cloudinaryDetails = err && err.error && typeof err.error === 'object'
       ? {
           message: typeof err.error.message === 'string' ? err.error.message : undefined,
           http_code: typeof err.error.http_code === 'number' ? err.error.http_code : undefined,
-          name: typeof err.error.name === 'string' ? err.error.name : undefined
+          name: typeof err.error.name === 'string' ? err.error.name : undefined,
+          request_id: typeof err.error.request_id === 'string' ? err.error.request_id : undefined
         }
       : undefined;
 
     const safeErrorLog = {
-      http_code: typeof err?.http_code === 'number' ? err.http_code : (typeof err?.status === 'number' ? err.status : undefined),
+      http_code: typeof err?.http_code === 'number'
+        ? err.http_code
+        : (typeof err?.status === 'number'
+          ? err.status
+          : (typeof response?.statusCode === 'number'
+            ? response.statusCode
+            : (typeof response?.status === 'number' ? response.status : undefined))),
       name: typeof err?.name === 'string' ? err.name : undefined,
       message: typeof err?.message === 'string' ? err.message : undefined,
-      cloudinary: cloudinaryDetails
+      request_id: typeof err?.request_id === 'string' ? err.request_id : undefined,
+      cloudinary: cloudinaryDetails,
+      response_status: typeof response?.statusCode === 'number'
+        ? response.statusCode
+        : (typeof response?.status === 'number' ? response.status : undefined),
+      x_cld_error: xCldError,
+      cloudinary_error_message: typeof bodyError?.message === 'string'
+        ? bodyError.message
+        : (typeof err?.error?.message === 'string' ? err.error.message : undefined)
     };
 
     console.error('Upload error:', safeErrorLog);
